@@ -47,22 +47,132 @@ nonisolated struct WakePlan: Codable, Equatable {
     }
 
     /// The mornings this plan applies to whose deadline is after `date`, soonest first.
-    func mornings(endingAfter date: Date, limit: Int, calendar: Calendar = .current) -> [Morning] {
+    /// `shifts` holds one-day moves (morning id → minutes later). A move shifts the whole window,
+    /// first alarm, deadline and every alarm in between, but the id stays the planned day so
+    /// check-ins and history still match.
+    func mornings(endingAfter date: Date, limit: Int, shifts: [String: Int] = [:],
+                  calendar: Calendar = .current) -> [Morning] {
         guard isEnabled, problem == nil else { return [] }
         var result: [Morning] = []
         let firstDay = calendar.startOfDay(for: date)
         for dayOffset in 0..<15 where result.count < limit {
             guard let day = calendar.date(byAdding: .day, value: dayOffset, to: firstDay),
                   weekdays.contains(calendar.component(.weekday, from: day)),
-                  let start = calendar.date(bySettingHour: wakeHour, minute: wakeMinute, second: 0, of: day),
-                  let deadline = calendar.date(byAdding: .minute, value: windowMinutes, to: start),
+                  let planned = calendar.date(bySettingHour: wakeHour, minute: wakeMinute, second: 0, of: day)
+            else { continue }
+            let id = Morning.key(for: day, calendar: calendar)
+            let start = planned.addingTimeInterval(Double(MorningShift.sanitized(shifts[id] ?? 0)) * 60)
+            guard let deadline = calendar.date(byAdding: .minute, value: windowMinutes, to: start),
                   deadline > date
             else { continue }
             let fireDates = alarmOffsets.compactMap { calendar.date(byAdding: .minute, value: $0, to: start) }
-            result.append(Morning(id: Morning.key(for: day, calendar: calendar),
-                                  start: start, deadline: deadline, fireDates: fireDates, isTest: false))
+            result.append(Morning(id: id, start: start, deadline: deadline, fireDates: fireDates, isTest: false))
         }
         return result
+    }
+}
+
+// MARK: - Moving one morning ("just this morning")
+
+/// How the user wants to move the upcoming morning. Every move shifts the whole window.
+nonisolated enum MorningMove: Equatable {
+    /// First alarm at now + the minimum sleep, rounded up to 5 minutes.
+    case minimumSleep
+    /// This much later than it is now. Adds to an earlier move.
+    case later(minutes: Int)
+    /// First alarm at this time (the custom-time picker). The planned time undoes the move.
+    case to(Date)
+}
+
+/// The upcoming morning and its move, as the move sheet shows it.
+nonisolated struct UpcomingMove: Equatable {
+    /// The morning's times after the move.
+    let morning: Morning
+    /// The first alarm as the plan has it.
+    let plannedStart: Date
+    /// 0 when not moved.
+    let shiftMinutes: Int
+    /// The range a custom first-alarm time can take.
+    let earliestStart: Date
+    let latestStart: Date
+
+    var isMoved: Bool { shiftMinutes > 0 }
+}
+
+/// The math behind a one-day move. Pure functions, so they can be tested without AlarmKit.
+nonisolated enum MorningShift {
+    /// The furthest a morning can move: 3 hours, like the longest wake-up window.
+    static let maxMinutes = 180
+    /// "Sleep 6 h" rounds the new first alarm up to the next 5 minutes.
+    static let roundingMinutes = 5
+
+    enum Limit: Equatable {
+        /// Hit the 3-hour cap or the next morning's first alarm.
+        case latest
+        /// The planned time has passed, so the alarm can't go back that far.
+        case earliest
+    }
+
+    enum Outcome: Equatable {
+        /// The total move, in minutes after the planned first alarm. `limit` is set when the
+        /// request was clamped.
+        case shift(minutes: Int, limit: Limit?)
+        /// `.minimumSleep` when the current first alarm already leaves the minimum.
+        case alreadyEnoughSleep
+    }
+
+    /// Stored values are trusted only within 0…3 h.
+    static func sanitized(_ minutes: Int) -> Int {
+        min(max(minutes, 0), maxMinutes)
+    }
+
+    /// The total moves a morning can have: never earlier than planned, at most 3 h later,
+    /// still before the next morning's first alarm and, once the planned time has passed,
+    /// still in the future.
+    static func allowedRange(plannedStart: Date, nextPlannedStart: Date?, now: Date) -> ClosedRange<Int> {
+        var upper = maxMinutes
+        if let nextPlannedStart {
+            let gap = Int((nextPlannedStart.timeIntervalSince(plannedStart) / 60).rounded(.up))
+            upper = min(upper, gap - 1)
+        }
+        upper = max(upper, 0)
+        var lower = 0
+        if plannedStart <= now {
+            lower = Int((now.timeIntervalSince(plannedStart) / 60).rounded(.down)) + 1
+        }
+        return min(lower, upper)...upper
+    }
+
+    /// Works out the new total move for `move`. `currentShift` is the move already applied.
+    static func resolve(_ move: MorningMove, currentShift: Int, plannedStart: Date,
+                        nextPlannedStart: Date?, minimumSleepMinutes: Int, now: Date) -> Outcome {
+        let requested: Int
+        switch move {
+        case .minimumSleep:
+            let target = roundedUp(now.addingTimeInterval(Double(minimumSleepMinutes) * 60))
+            let currentStart = plannedStart.addingTimeInterval(Double(currentShift) * 60)
+            guard target > currentStart else { return .alreadyEnoughSleep }
+            // Rounded up: the alarm must never ring before the minimum is reached.
+            requested = Int((target.timeIntervalSince(plannedStart) / 60).rounded(.up))
+        case .later(let minutes):
+            requested = currentShift + max(0, minutes)
+        case .to(let date):
+            requested = Int((date.timeIntervalSince(plannedStart) / 60).rounded())
+        }
+        let range = allowedRange(plannedStart: plannedStart, nextPlannedStart: nextPlannedStart, now: now)
+        if requested > range.upperBound { return .shift(minutes: range.upperBound, limit: .latest) }
+        if requested < range.lowerBound {
+            // Asking for less than "not moved" isn't a clamp worth reporting.
+            return .shift(minutes: range.lowerBound, limit: range.lowerBound > 0 ? .earliest : nil)
+        }
+        return .shift(minutes: requested, limit: nil)
+    }
+
+    /// Rounds up to the next multiple of `step` minutes on the clock. Time zones are offset from
+    /// UTC by multiples of 15 minutes, so rounding the absolute time lands on clock marks too.
+    static func roundedUp(_ date: Date, toMinutes step: Int = roundingMinutes) -> Date {
+        let seconds = Double(step * 60)
+        return Date(timeIntervalSinceReferenceDate: (date.timeIntervalSinceReferenceDate / seconds).rounded(.up) * seconds)
     }
 }
 
@@ -147,4 +257,31 @@ nonisolated enum Storage {
 nonisolated enum SharedKeys {
     /// Set by the "I'm up" button on the alarm so the app knows to show the wake-up check.
     static let imUpTappedAt = "imUpTappedAt"
+}
+
+/// Runs an async job one pass at a time. A call made while a pass is running doesn't start a
+/// second copy: it asks for one more pass and waits for it. So every caller returns only after
+/// a pass that saw its request, which matters when iOS suspends the app right after an intent.
+@MainActor
+final class SerialJob {
+    private var isRunning = false
+    private var needsAnotherPass = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func run(_ pass: @MainActor () async -> Void) async {
+        if isRunning {
+            needsAnotherPass = true
+            await withCheckedContinuation { waiters.append($0) }
+            return
+        }
+        isRunning = true
+        repeat {
+            needsAnotherPass = false
+            await pass()
+        } while needsAnotherPass
+        isRunning = false
+        let done = waiters
+        waiters = []
+        done.forEach { $0.resume() }
+    }
 }

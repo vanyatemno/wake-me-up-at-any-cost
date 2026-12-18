@@ -16,6 +16,7 @@ struct ContentView: View {
                 summarySection
                 windowSection
                 sleepSection
+                SleepBannerSection()
                 daysSection
                 testSection
                 historySection
@@ -117,6 +118,7 @@ struct ContentView: View {
             }
             LabeledContent("Go to bed by", value: timeText(model.sleepGoal.desiredBedtime(wakingAt: wakeDate)))
             LabeledContent("Latest bedtime", value: timeText(model.sleepGoal.latestBedtime(wakingAt: wakeDate)))
+            TomorrowOnlyRow()
         } header: {
             Text("Sleep")
         } footer: {
@@ -197,6 +199,10 @@ struct ContentView: View {
         let count = model.plan.alarmOffsets.count
         if let next = model.nextMorning {
             let day = next.start.formatted(.dateTime.weekday(.wide))
+            // A one-day move: the next morning's real first alarm differs from the plan's.
+            if let moved = model.shifts[next.id] {
+                return "Next: \(day) · \(count) alarms · moved to \(timeText(next.start)) (+\(SleepGoal.text(minutes: moved)))"
+            }
             return "Next: \(day) · \(count) alarms"
         }
         return "\(count) alarms each morning"

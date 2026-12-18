@@ -84,7 +84,8 @@ If something doesn't ring, check that alarms are allowed for WakeWindow in **Set
 
 ## Known limits and next steps
 
-- If the app isn't opened for 3+ days, the scheduled mornings run out. Next step: a background refresh task (`BGAppRefreshTask`) that tops them up.
+- If the app isn't opened for 3+ days, the scheduled mornings run out. The banner's background refresh tops them up whenever iOS runs it, but that's best effort and only happens while the banner is on.
+- The banner's change to **Below minimum** relies on the notification, the background refresh or the app running. If notifications are off and iOS skips the refresh, the banner may still show **Sleep now** until the app runs again, for example when you open it.
 - Alarms use the system sound. AlarmKit can play custom `.caf` sounds (`sound: .named("…")`), for example a gentler sound early in the window and a harsher one at the deadline.
 - "Smart" wake-up based on your sleep phase isn't possible from the iPhone alone. It would need an Apple Watch app that reads motion and heart rate during the night.
-- Ideas: a harder check (walk to a spot, scan a barcode in the bathroom), bedtime reminders, a share-your-streak accountability buddy.
+- Ideas: a harder check (walk to a spot, scan a barcode in the bathroom), a share-your-streak accountability buddy.

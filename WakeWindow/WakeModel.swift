@@ -6,6 +6,10 @@ import AlarmKit
 @MainActor
 @Observable
 final class WakeModel {
+    /// The one model in the process. The banner's buttons and the notification's actions can
+    /// launch the app in the background, before any view exists, and must reach the same model.
+    static let shared = WakeModel()
+
     var plan: WakePlan {
         didSet {
             guard plan != oldValue else { return }
@@ -16,11 +20,24 @@ final class WakeModel {
 
     /// How much the user wants to sleep. It has its own storage key rather than a field in
     /// `WakePlan`, whose synthesized decoding would fail on plans saved before it existed.
-    /// It doesn't change any alarm, so it never triggers a resync.
+    /// It doesn't change any alarm, so it never triggers a resync, only a banner refresh.
     var sleepGoal: SleepGoal {
         didSet {
             guard sleepGoal != oldValue else { return }
             Storage.save(sleepGoal, key: Keys.sleepGoal)
+            scheduleBannerRefresh()
+        }
+    }
+
+    /// The lock-screen sleep banner's settings. Own storage key, like the sleep goal.
+    var banner: BannerSettings {
+        didSet {
+            guard banner != oldValue else { return }
+            Storage.save(banner, key: Keys.banner)
+            if banner.isEnabled, !oldValue.isEnabled {
+                Task { await sleepBanner.requestNotificationPermissionIfNeeded() }
+            }
+            scheduleBannerRefresh()
         }
     }
 
@@ -33,14 +50,29 @@ final class WakeModel {
     private(set) var authorization: AlarmManager.AuthorizationState
     private(set) var lastError: String?
 
+    /// One-day moves: morning id → minutes later than planned (0…180). Kept on their own key,
+    /// never inside `Morning` or `WakePlan`, and dropped once their morning is over.
+    private(set) var shifts: [String: Int]
+
+    /// Explains a move that didn't go as asked: it hit a limit, or there was nothing to move.
+    /// Nil after a move that went as asked.
+    private(set) var lastMoveMessage: String?
+
+    /// The Live Activity, the below-minimum notification and the background refresh.
+    let sleepBanner = SleepBanner()
+
     /// How many mornings ahead to keep scheduled. They are topped up every time the app opens.
     private let morningsAhead = 3
 
     @ObservationIgnored private var postponedMorningID: String?
     @ObservationIgnored private var syncTask: Task<Void, Never>?
+    @ObservationIgnored private var bannerRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var updatesTask: Task<Void, Never>?
-    @ObservationIgnored private var isSyncing = false
-    @ObservationIgnored private var needsAnotherSync = false
+    @ObservationIgnored private let syncJob = SerialJob()
+    @ObservationIgnored private let bannerJob = SerialJob()
+    #if DEBUG
+    @ObservationIgnored private var didStartLaunchPreview = false
+    #endif
 
     private enum Keys {
         static let plan = "plan"
@@ -48,11 +80,15 @@ final class WakeModel {
         static let scheduled = "scheduled"
         static let checkIns = "checkIns"
         static let sleepGoal = "sleepGoal"
+        static let banner = "banner"
+        static let shifts = "shifts"
     }
 
     init() {
         plan = Storage.load(WakePlan.self, key: Keys.plan) ?? WakePlan()
         sleepGoal = Storage.load(SleepGoal.self, key: Keys.sleepGoal) ?? SleepGoal()
+        banner = Storage.load(BannerSettings.self, key: Keys.banner) ?? BannerSettings()
+        shifts = Storage.load([String: Int].self, key: Keys.shifts) ?? [:]
         mornings = Storage.load([String: Morning].self, key: Keys.mornings) ?? [:]
         scheduled = Storage.load([ScheduledAlarm].self, key: Keys.scheduled) ?? []
         checkIns = Storage.load([String: CheckIn].self, key: Keys.checkIns) ?? [:]
@@ -78,6 +114,43 @@ final class WakeModel {
             postponedMorningID = nil
             UserDefaults.standard.removeObject(forKey: SharedKeys.imUpTappedAt)
         }
+        if banner.isEnabled, !Self.skipsNotificationPrompt {
+            // Not awaited: the prompt must not hold up the alarms while it waits for an answer.
+            Task {
+                await sleepBanner.requestNotificationPermissionIfNeeded()
+                await refreshBanner()
+            }
+        }
+        await sleepBanner.resumePreview()
+        #if DEBUG
+        // `-previewBanner YES` starts the demo banner on launch, for testing without tapping.
+        if !didStartLaunchPreview, UserDefaults.standard.bool(forKey: "previewBanner") {
+            didStartLaunchPreview = true
+            await startBannerPreview()
+        }
+        #endif
+        await syncAlarms()
+    }
+
+    /// `-skipNotificationPrompt YES` (debug builds only) keeps the notification prompt from
+    /// covering the screen in Simulator screenshots, where nobody can tap it away.
+    private static var skipsNotificationPrompt: Bool {
+        #if DEBUG
+        UserDefaults.standard.bool(forKey: "skipNotificationPrompt")
+        #else
+        false
+        #endif
+    }
+
+    /// Leaving the screen: post the latest banner content and ask for the next background refresh
+    /// before iOS suspends the app.
+    func appEnteredBackground() async {
+        await refreshBanner()
+    }
+
+    /// iOS grants this at the next phase boundary, if it can (best effort). Tops up the alarms and
+    /// redraws the banner, which then asks for the following refresh.
+    func backgroundRefresh() async {
         await syncAlarms()
     }
 
@@ -94,6 +167,9 @@ final class WakeModel {
         if let ringing = scheduled.first(where: { alertingIDs.contains($0.alarmID) }) {
             // An alarm is ringing right now: the wake-up check must not stay hidden.
             if postponedMorningID == ringing.planned.morningID { postponedMorningID = nil }
+            // The night is over once its alarm rings: the sleep banner leaves the lock screen.
+            let morningID = ringing.planned.morningID
+            Task { await sleepBanner.endActivities(for: morningID) }
         }
         updateChallenge()
     }
@@ -126,6 +202,12 @@ final class WakeModel {
         if morning.isTest { discardTestRuns() }
         pruneOldCheckIns()
         save()
+        // Up and checked in: that night's banner and notification go, the next night's take over.
+        Task {
+            await sleepBanner.removeNotifications(for: morning.id)
+            await sleepBanner.endActivities(for: morning.id)
+            await refreshBanner()
+        }
         return checkIn
     }
 
@@ -227,18 +309,12 @@ final class WakeModel {
         }
     }
 
+    /// A call made while a sync runs doesn't start a second one: it waits for one more pass,
+    /// which sees its change. Then the banner follows the (possibly moved) alarms.
     func syncAlarms() async {
-        if isSyncing {
-            needsAnotherSync = true
-            return
-        }
-        isSyncing = true
-        repeat {
-            needsAnotherSync = false
-            await performSync()
-        } while needsAnotherSync
-        isSyncing = false
+        await syncJob.run { await self.performSync() }
         updateChallenge()
+        await refreshBanner()
     }
 
     private func performSync() async {
@@ -252,10 +328,13 @@ final class WakeModel {
 
         // 1. Which mornings matter: the next few from the plan (plus one that ended
         //    less than an hour ago, so a late check-in still counts) and any test run.
+        //    One-day moves are applied here, so a moved morning's alarms differ and get rescheduled.
         var relevant: [String: Morning] = [:]
-        for morning in plan.mornings(endingAfter: now.addingTimeInterval(-60 * 60), limit: morningsAhead + 1) {
+        for morning in plan.mornings(endingAfter: now.addingTimeInterval(-60 * 60), limit: morningsAhead + 1,
+                                     shifts: shifts) {
             relevant[morning.id] = morning
         }
+        pruneShifts(relevantIDs: Set(relevant.keys), now: now)
         for morning in mornings.values where morning.isTest && morning.deadline.addingTimeInterval(60 * 60) > now {
             relevant[morning.id] = morning
         }
@@ -344,6 +423,195 @@ final class WakeModel {
         return .alarm(schedule: .fixed(planned.fireDate),
                       attributes: attributes,
                       secondaryIntent: ImUpIntent())
+    }
+
+    // MARK: - Moving just one morning
+
+    /// Moves the upcoming morning's whole window (first alarm, deadline and every alarm between),
+    /// just for that morning. Clamped to 3 hours and to before the next morning.
+    func moveUpcomingMorning(_ move: MorningMove) async {
+        guard authorization == .authorized, let morning = upcomingMorning else {
+            lastMoveMessage = "There's no upcoming alarm to move."
+            return
+        }
+        await applyMove(move, to: morning)
+    }
+
+    /// Puts a moved morning back to its planned times.
+    func resetMove(for morningID: String) async {
+        guard let morning = mornings[morningID], shifts[morningID] != nil else { return }
+        await applyMove(.to(plannedStart(of: morning)), to: morning)
+    }
+
+    /// A button on the lock-screen banner or the below-minimum notification. Runs even when iOS
+    /// launched the app in the background just for this.
+    func handleBannerMove(_ move: BannerMove, morningID: String) async {
+        if morningID == SleepBannerIDs.previewMorning {
+            await sleepBanner.movePreview(move)
+            return
+        }
+        // A button from an older banner or notification (that morning already rang, was checked
+        // in, or is no longer planned) changes nothing. Neither does one while alarms aren't allowed.
+        guard authorization == .authorized, let morning = upcomingMorning, morning.id == morningID else { return }
+        switch move {
+        case .minimumSleep: await applyMove(.minimumSleep, to: morning)
+        case .plus30: await applyMove(.later(minutes: 30), to: morning)
+        }
+    }
+
+    func clearMoveMessage() {
+        lastMoveMessage = nil
+    }
+
+    /// The upcoming morning as the move sheet shows it, or nil when there's none. Without alarm
+    /// permission there are no alarms to move, whatever mornings are still stored.
+    var upcomingMove: UpcomingMove? {
+        guard authorization == .authorized, let morning = upcomingMorning else { return nil }
+        let planned = plannedStart(of: morning)
+        let range = MorningShift.allowedRange(plannedStart: planned,
+                                              nextPlannedStart: nextPlannedStart(after: morning), now: .now)
+        return UpcomingMove(morning: morning, plannedStart: planned, shiftMinutes: shifts[morning.id] ?? 0,
+                            earliestStart: planned.addingTimeInterval(Double(range.lowerBound) * 60),
+                            latestStart: planned.addingTimeInterval(Double(range.upperBound) * 60))
+    }
+
+    /// The first alarm a move would give, worked out exactly as the move itself would.
+    /// Nil when it wouldn't change anything.
+    func firstAlarm(after move: MorningMove, now: Date = .now) -> Date? {
+        guard let morning = upcomingMorning else { return nil }
+        let current = shifts[morning.id] ?? 0
+        let outcome = MorningShift.resolve(move, currentShift: current, plannedStart: plannedStart(of: morning),
+                                           nextPlannedStart: nextPlannedStart(after: morning),
+                                           minimumSleepMinutes: sleepGoal.minimumMinutes, now: now)
+        guard case .shift(let minutes, _) = outcome, minutes != current else { return nil }
+        return plannedStart(of: morning).addingTimeInterval(Double(minutes) * 60)
+    }
+
+    private func applyMove(_ move: MorningMove, to morning: Morning) async {
+        let now = Date.now
+        let current = shifts[morning.id] ?? 0
+        let planned = plannedStart(of: morning)
+        let outcome = MorningShift.resolve(move, currentShift: current, plannedStart: planned,
+                                           nextPlannedStart: nextPlannedStart(after: morning),
+                                           minimumSleepMinutes: sleepGoal.minimumMinutes, now: now)
+        let minimumText = SleepGoal.text(minutes: sleepGoal.minimumMinutes)
+        switch outcome {
+        case .alreadyEnoughSleep:
+            lastMoveMessage = "Your \(timeText(morning.start)) alarm already leaves you \(minimumText). Nothing to move."
+        case .shift(let minutes, let limit):
+            let newStart = planned.addingTimeInterval(Double(minutes) * 60)
+            switch limit {
+            case .latest where minutes == current:
+                lastMoveMessage = "It's already as late as it goes: \(timeText(newStart))."
+            case .latest:
+                lastMoveMessage = "Moved as late as it goes: \(timeText(newStart)), \(SleepGoal.text(minutes: minutes)) after the planned time."
+            case .earliest:
+                lastMoveMessage = "It's past \(timeText(planned)) already, so the first alarm moved to \(timeText(newStart)) instead."
+            case nil:
+                lastMoveMessage = nil
+            }
+            guard minutes != current else { return }
+            shifts[morning.id] = minutes == 0 ? nil : minutes
+            Storage.save(shifts, key: Keys.shifts)
+            // The notification still names the old alarm time.
+            await sleepBanner.removeNotifications(for: morning.id)
+            await syncAlarms()
+        }
+    }
+
+    /// The first alarm before any move.
+    private func plannedStart(of morning: Morning) -> Date {
+        morning.start.addingTimeInterval(-Double(shifts[morning.id] ?? 0) * 60)
+    }
+
+    /// The next real morning's planned first alarm. A move must stay before it.
+    private func nextPlannedStart(after morning: Morning) -> Date? {
+        mornings.values
+            .filter { !$0.isTest && $0.start > morning.start }
+            .map(plannedStart(of:))
+            .min()
+    }
+
+    /// A move lives only as long as its morning: once the morning is over or no longer planned,
+    /// the move goes. While alarms are switched off, moves for days still ahead are kept, in case
+    /// they're switched back on.
+    private func pruneShifts(relevantIDs: Set<String>, now: Date) {
+        let kept: [String: Int]
+        if plan.isEnabled, plan.problem == nil {
+            kept = shifts.filter { relevantIDs.contains($0.key) }
+        } else {
+            let today = Morning.key(for: now)
+            kept = shifts.filter { $0.key >= today }
+        }
+        guard kept != shifts else { return }
+        shifts = kept
+        Storage.save(shifts, key: Keys.shifts)
+    }
+
+    private func timeText(_ date: Date) -> String {
+        date.formatted(date: .omitted, time: .shortened)
+    }
+
+    // MARK: - Lock-screen banner
+
+    /// What the banner shows for the upcoming night, or nil when there's no alarm to sleep towards
+    /// (none planned, or alarms not allowed, whatever mornings are still stored).
+    var bannerState: SleepActivityAttributes.ContentState? {
+        guard authorization == .authorized, let morning = upcomingMorning else { return nil }
+        return SleepActivityAttributes.ContentState(
+            night: SleepNight(morningID: morning.id, wake: morning.start, goal: sleepGoal),
+            desiredMinutes: sleepGoal.desiredMinutes,
+            minimumMinutes: sleepGoal.minimumMinutes,
+            deadline: morning.deadline,
+            movedMinutes: shifts[morning.id] ?? 0)
+    }
+
+    /// Plain-language reasons the banner can't fully work, for the Sleep screen.
+    var bannerNotices: [String] {
+        guard banner.isEnabled else { return [] }
+        var notices: [String] = []
+        if !sleepBanner.activitiesEnabled {
+            notices.append("Live Activities are off for Wake Window, so the banner can't show. Turn them on in Settings.")
+        }
+        if sleepBanner.notificationStatus == .denied {
+            notices.append("Notifications are off, so there's no alert when you drop below your minimum sleep.")
+        }
+        if authorization == .denied {
+            notices.append("Alarms aren't allowed, so there's no alarm for the banner to count down to.")
+        }
+        if let error = sleepBanner.lastError {
+            notices.append(error)
+        }
+        return notices
+    }
+
+    /// Shows a demo banner that runs through every phase in 3 minutes. Real alarms aren't touched.
+    func startBannerPreview() async {
+        await sleepBanner.startPreview(goal: sleepGoal, windowMinutes: plan.windowMinutes)
+    }
+
+    func endBannerPreview() async {
+        await sleepBanner.endPreview()
+    }
+
+    /// Brings the banner, its notification and the background refresh up to date, then sets an
+    /// in-app timer for the next phase change.
+    func refreshBanner() async {
+        await bannerJob.run {
+            let next = await self.sleepBanner.apply(self.bannerState, settings: self.banner,
+                                                    canStart: UIApplication.shared.applicationState == .active)
+            self.sleepBanner.refresh(at: next) { [weak self] in await self?.refreshBanner() }
+        }
+    }
+
+    /// Steppers and toggles change settings in quick bursts: refresh once they settle.
+    private func scheduleBannerRefresh() {
+        bannerRefreshTask?.cancel()
+        bannerRefreshTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            await self?.refreshBanner()
+        }
     }
 
     // MARK: - Saving
