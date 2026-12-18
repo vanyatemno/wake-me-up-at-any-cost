@@ -89,7 +89,9 @@ final class WakeModel {
     // MARK: - Test run
 
     /// Three alarms, one minute apart, starting in one minute. The last one acts as the deadline.
+    /// Only one test runs at a time: starting a new one replaces the previous one.
     func startTestRun() async {
+        discardTestRuns()
         let morning = Morning.testRun()
         mornings[morning.id] = morning
         Storage.save(mornings, key: Keys.mornings)
@@ -108,6 +110,8 @@ final class WakeModel {
             try? AlarmManager.shared.cancel(id: alarm.alarmID)
         }
         scheduled.removeAll { $0.planned.morningID == morning.id }
+        // Passing one test ends testing: drop any other test runs so they don't ask again.
+        if morning.isTest { discardTestRuns() }
         pruneOldCheckIns()
         save()
         return checkIn
@@ -119,9 +123,23 @@ final class WakeModel {
         activeChallenge = nil
     }
 
+    /// "Start my day": just close. Another morning still waiting for a check-in comes back
+    /// on the next alarm or the next time the app opens, not on top of this screen.
     func closeChallenge() {
         activeChallenge = nil
-        updateChallenge()
+    }
+
+    /// Cancels every test run's alarms and forgets the test runs.
+    private func discardTestRuns() {
+        let testIDs = Set(mornings.values.filter(\.isTest).map(\.id))
+        guard !testIDs.isEmpty else { return }
+        for alarm in scheduled where testIDs.contains(alarm.planned.morningID) {
+            try? AlarmManager.shared.stop(id: alarm.alarmID)
+            try? AlarmManager.shared.cancel(id: alarm.alarmID)
+        }
+        scheduled.removeAll { testIDs.contains($0.planned.morningID) }
+        mornings = mornings.filter { !$0.value.isTest }
+        save()
     }
 
     /// The morning that still needs a check-in, if we're inside its window.

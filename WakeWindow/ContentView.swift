@@ -23,6 +23,7 @@ struct ContentView: View {
         }
         .fullScreenCover(item: $model.activeChallenge) { morning in
             WakeChallengeView(morning: morning)
+                .id(morning.id)   // a different morning gets a fresh check, not the last one's "done" screen
                 .environment(model)
         }
     }
