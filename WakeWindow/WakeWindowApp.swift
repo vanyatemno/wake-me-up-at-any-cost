@@ -10,7 +10,7 @@ struct WakeWindowApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            RootView()
                 .environment(model)
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     switch phase {

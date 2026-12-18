@@ -1,0 +1,352 @@
+import SwiftUI
+import AlarmKit
+
+/// The second tab: the wake-up window (start, deadline, how often it rings), the days, and a
+/// test run.
+struct AlarmView: View {
+    @Environment(WakeModel.self) private var model
+    @State private var editing: TimeField?
+
+    var body: some View {
+        @Bindable var model = model
+
+        TabPage(title: "Alarm") {
+            Card {
+                Toggle(isOn: $model.plan.isEnabled) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Wake-up alarms")
+                            .font(.body.weight(.semibold))
+                        Text(model.plan.isEnabled ? "\(model.plan.daysText) · \(alarmCountText)" : "Off. Nothing will ring")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .toggleStyle(ClassicToggleStyle())
+            }
+
+            if let problem = model.plan.problem {
+                NoticeRow(text: problem, tint: Theme.warning)
+            }
+
+            HStack(spacing: 12) {
+                TimeTile(title: "Start waking", caption: "First alarm", time: model.plan.startToday) {
+                    editing = .start
+                }
+                TimeTile(title: "Up by", caption: "Deadline", time: model.plan.deadlineToday) {
+                    editing = .deadline
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)   // both tiles as tall as the taller one
+
+            WindowCard()
+            CardFooter("The phone rings at the start time, keeps ringing every few minutes, and rings one last time at your deadline. Only solving the wake-up check in the app stops the chain. Stopping a single alarm doesn't.")
+
+            DaysCard()
+
+            TestRunCard()
+            CardFooter("Then lock the phone and switch it to silent. AlarmKit alarms ring anyway.")
+        }
+        .sheet(item: $editing) { field in
+            switch field {
+            case .start:
+                TimePickerSheet(title: "Start waking",
+                                message: "The first alarm. The deadline moves with it, so the window keeps its length.",
+                                time: wakeTimeBinding)
+                    .environment(model)
+            case .deadline:
+                TimePickerSheet(title: "Up by",
+                                message: "Your deadline. The last alarm rings at this time; the first one stays put.",
+                                time: deadlineBinding)
+                    .environment(model)
+            }
+        }
+    }
+
+    private var alarmCountText: String {
+        let count = model.plan.alarmOffsets.count
+        return count == 1 ? "1 alarm" : "\(count) alarms"
+    }
+
+    /// Moving the start time moves the whole window; the deadline keeps its distance.
+    private var wakeTimeBinding: Binding<Date> {
+        Binding(
+            get: { model.plan.startToday },
+            set: { newValue in
+                let c = Calendar.current.dateComponents([.hour, .minute], from: newValue)
+                var plan = model.plan
+                plan.wakeHour = c.hour ?? 7
+                plan.wakeMinute = c.minute ?? 0
+                model.plan = plan
+            })
+    }
+
+    /// Setting the deadline changes the window's length; the start stays put.
+    private var deadlineBinding: Binding<Date> {
+        Binding(
+            get: { model.plan.deadlineToday },
+            set: { newValue in
+                let c = Calendar.current.dateComponents([.hour, .minute], from: newValue)
+                let deadlineMinutes = (c.hour ?? 0) * 60 + (c.minute ?? 0)
+                let wakeMinutes = model.plan.wakeHour * 60 + model.plan.wakeMinute
+                model.plan.windowMinutes = (deadlineMinutes - wakeMinutes + 1440) % 1440
+            })
+    }
+}
+
+/// Which time the picker sheet edits.
+private enum TimeField: Identifiable {
+    case start, deadline
+    var id: Self { self }
+}
+
+// MARK: - Times
+
+/// A big time in a card, with a chevron like Health's tappable cards. Tapping it opens the
+/// wheel picker.
+private struct TimeTile: View {
+    let title: String
+    let caption: String
+    let time: Date
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.alarm)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                Text(time.timeText)
+                    .font(Theme.number(size: 34))
+                    .monospacedDigit()
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                Text(caption)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(Theme.cardPadding)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Theme.card, in: Theme.cardShape)
+        }
+        .buttonStyle(PressableButtonStyle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title), \(caption.lowercased())")
+        .accessibilityValue(time.timeText)
+        .accessibilityHint("Opens a time picker")
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// A wheel picker in a full-height sheet, with the Done button in the sheet itself rather than a
+/// toolbar. Shorter sheets float inset from the screen edges on iOS 26 and later; a full-height
+/// one stays edge to edge, as in iOS 15. The window above the wheel follows it live.
+private struct TimePickerSheet: View {
+    let title: String
+    let message: String
+    @Binding var time: Date
+    @Environment(WakeModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Theme.spacing) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .font(.title2.bold())
+                        .accessibilityAddTraits(.isHeader)
+                    Text(message)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.top, 24)
+
+                Card {
+                    CardHeader("Wake-up window", systemImage: "alarm.fill", tint: Theme.alarm) {
+                        Text(SleepGoal.text(minutes: model.plan.windowMinutes))
+                    }
+                    Text("\(model.plan.startToday.timeText) → \(model.plan.deadlineToday.timeText)")
+                        .font(Theme.number(size: 34))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                    if model.plan.problem == nil {
+                        WindowTimeline(offsets: model.plan.alarmOffsets, windowMinutes: model.plan.windowMinutes,
+                                       start: model.plan.startToday)
+                    } else if let problem = model.plan.problem {
+                        Text(problem)
+                            .font(.footnote)
+                            .foregroundStyle(Theme.warning)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                DatePicker(title, selection: $time, displayedComponents: .hourAndMinute)
+                    .datePickerStyle(.wheel)
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity)
+                    .background(Theme.card, in: Theme.cardShape)
+
+                Button("Done") { dismiss() }
+                    .buttonStyle(FilledButtonStyle())
+            }
+            .padding(.horizontal, Theme.sideMargin)
+            .padding(.bottom, 28)
+        }
+        .scrollEdgeEffectHidden(true, for: .all)
+        .background(Theme.background)
+        .tint(Theme.accent)
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Theme.background)
+        .presentationCornerRadius(10)
+    }
+}
+
+// MARK: - Window
+
+/// How long the window is and how often it rings, with the timeline of every alarm.
+private struct WindowCard: View {
+    @Environment(WakeModel.self) private var model
+
+    private static let windowChoices = [15, 30, 45, 60, 90]
+
+    var body: some View {
+        @Bindable var model = model
+
+        Card {
+            CardHeader("Wake-up window", systemImage: "timer", tint: Theme.alarm) {
+                Text(SleepGoal.text(minutes: model.plan.windowMinutes))
+            }
+
+            HStack(spacing: 6) {
+                ForEach(Self.windowChoices, id: \.self) { minutes in
+                    ChipButton(title: minutes == 90 ? "1.5 h" : SleepGoal.text(minutes: minutes),
+                               isSelected: model.plan.windowMinutes == minutes) {
+                        model.plan.windowMinutes = minutes
+                    }
+                    .accessibilityLabel("\(SleepGoal.text(minutes: minutes)) window")
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Ring every")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                ClassicSegmentedControl(title: "Ring every", options: WakePlan.intervalChoices,
+                                        selection: $model.plan.intervalMinutes) { "\($0) min" }
+            }
+
+            if model.plan.problem == nil {
+                WindowTimeline(offsets: model.plan.alarmOffsets, windowMinutes: model.plan.windowMinutes,
+                               start: model.plan.startToday)
+            }
+        }
+    }
+}
+
+// MARK: - Days
+
+/// Which weekdays the alarms ring, in the order the user's calendar shows them.
+private struct DaysCard: View {
+    @Environment(WakeModel.self) private var model
+
+    var body: some View {
+        Card {
+            CardHeader("Days", systemImage: "calendar", tint: Theme.alarm) {
+                Text(model.plan.daysText)
+            }
+
+            HStack(spacing: 0) {
+                ForEach(orderedWeekdays, id: \.self) { day in
+                    DayCircle(day: day, isOn: model.plan.weekdays.contains(day)) { toggle(day) }
+                        .frame(maxWidth: .infinity)
+                }
+            }
+
+            HStack(spacing: 8) {
+                ChipButton(title: "Weekdays", isSelected: model.plan.weekdays == [2, 3, 4, 5, 6]) {
+                    model.plan.weekdays = [2, 3, 4, 5, 6]
+                }
+                ChipButton(title: "Every day", isSelected: model.plan.weekdays == Set(1...7)) {
+                    model.plan.weekdays = Set(1...7)
+                }
+            }
+        }
+    }
+
+    /// Weekday numbers (1 = Sunday) in the order the user's calendar shows them.
+    private var orderedWeekdays: [Int] {
+        let first = Calendar.current.firstWeekday
+        return (0..<7).map { (first - 1 + $0) % 7 + 1 }
+    }
+
+    private func toggle(_ day: Int) {
+        if model.plan.weekdays.contains(day) {
+            model.plan.weekdays.remove(day)
+        } else {
+            model.plan.weekdays.insert(day)
+        }
+    }
+}
+
+/// One weekday: filled with the tint when the alarms ring that day.
+private struct DayCircle: View {
+    let day: Int
+    let isOn: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(Calendar.current.veryShortWeekdaySymbols[day - 1])
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(isOn ? Color.white : Color.primary)
+                .frame(width: 40, height: 40)
+                .background(isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(Color(.tertiarySystemFill)), in: Circle())
+                .frame(minWidth: Theme.minTapSize, minHeight: Theme.minTapSize)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableButtonStyle())
+        .animation(.easeInOut(duration: 0.15), value: isOn)
+        .accessibilityLabel(Calendar.current.weekdaySymbols[day - 1])
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+// MARK: - Test run
+
+/// Three alarms a minute apart, to check that they really ring on this phone.
+private struct TestRunCard: View {
+    @Environment(WakeModel.self) private var model
+
+    var body: some View {
+        Card {
+            CardHeader("Test run", systemImage: "play.circle.fill", tint: Theme.alarm)
+            Text("Three alarms, one minute apart, starting in a minute. Solve the wake-up check to stop them.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                Task { await model.startTestRun() }
+            } label: {
+                Label("Test now: 3 alarms, 1 min apart", systemImage: "play.fill")
+            }
+            .buttonStyle(FilledButtonStyle())
+            .disabled(model.authorization == .denied)
+            if model.authorization == .denied {
+                Text("Alarms are blocked for Wake Window. Allow them in Settings first.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.warning)
+            }
+        }
+    }
+}
