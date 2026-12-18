@@ -15,6 +15,7 @@ struct ContentView: View {
                 }
                 summarySection
                 windowSection
+                sleepSection
                 daysSection
                 testSection
                 historySection
@@ -103,6 +104,23 @@ struct ContentView: View {
             Text("Wake-up window")
         } footer: {
             Text("The phone rings at the start time, keeps ringing every few minutes, and rings one last time at your deadline. Only solving the wake-up check in the app stops the chain. Stopping a single alarm doesn't.")
+        }
+    }
+
+    private var sleepSection: some View {
+        Section {
+            Stepper(value: desiredSleepBinding, in: SleepGoal.desiredRange, step: SleepGoal.step) {
+                LabeledContent("Ideal sleep", value: SleepGoal.text(minutes: model.sleepGoal.desiredMinutes))
+            }
+            Stepper(value: minimumSleepBinding, in: SleepGoal.minimumRange, step: SleepGoal.step) {
+                LabeledContent("At least", value: SleepGoal.text(minutes: model.sleepGoal.minimumMinutes))
+            }
+            LabeledContent("Go to bed by", value: timeText(model.sleepGoal.desiredBedtime(wakingAt: wakeDate)))
+            LabeledContent("Latest bedtime", value: timeText(model.sleepGoal.latestBedtime(wakingAt: wakeDate)))
+        } header: {
+            Text("Sleep")
+        } footer: {
+            Text("Sleep is counted up to your first alarm, the start of your wake-up window, not your deadline. Go to bed after the latest bedtime and you'll get less than your minimum.")
         }
     }
 
@@ -219,6 +237,17 @@ struct ContentView: View {
                 let wakeMinutes = model.plan.wakeHour * 60 + model.plan.wakeMinute
                 model.plan.windowMinutes = (deadlineMinutes - wakeMinutes + 1440) % 1440
             })
+    }
+
+    /// Steppers go through the goal's setters, which keep the minimum at or below the ideal.
+    private var desiredSleepBinding: Binding<Int> {
+        Binding(get: { model.sleepGoal.desiredMinutes },
+                set: { model.sleepGoal.setDesired($0) })
+    }
+
+    private var minimumSleepBinding: Binding<Int> {
+        Binding(get: { model.sleepGoal.minimumMinutes },
+                set: { model.sleepGoal.setMinimum($0) })
     }
 
     /// Weekday numbers (1 = Sunday) in the order the user's calendar shows them.
