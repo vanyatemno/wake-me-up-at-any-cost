@@ -31,6 +31,22 @@ struct MathProblemTests {
         }
     }
 
+    @Test func fallingBackToTheKeypadReplacesTheUnsolvedProblems() throws {
+        let fingers = (0..<3).map { _ in MathProblem.random(answerIn: 1...5) }
+        var replacedAnswers: [Int] = []
+        for _ in 0..<200 {
+            let switched = MathProblem.replacingUnsolved(fingers, from: 1)
+            #expect(switched.count == 3)
+            #expect(switched[0].text == fingers[0].text)   // solved: stays
+            for problem in switched.dropFirst() {
+                #expect(try #require(Self.evaluate(problem.text)) == problem.answer)
+                replacedAnswers.append(problem.answer)
+            }
+        }
+        // Keypad problems: almost never an answer a random tap of 1 to 5 could hit.
+        #expect(replacedAnswers.filter { $0 > 5 }.count > replacedAnswers.count * 9 / 10)
+    }
+
     // MARK: - A tiny evaluator: × and ÷ before + and −, left to right
 
     /// Nil if the text isn't "number (operator number)…", if a number isn't positive, or if a

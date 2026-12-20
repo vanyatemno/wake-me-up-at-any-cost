@@ -30,7 +30,6 @@ struct WakeChallengeView: View {
         _problems = State(initialValue: (0..<3).map { _ in Self.newProblem(for: settings.method) })
     }
 
-    /// Fingers problems keep their small answers after a fallback: they're fine to type too.
     private static func newProblem(for method: WakeCheckMethod) -> MathProblem {
         switch method {
         case .keypad: MathProblem.random()
@@ -150,8 +149,17 @@ struct WakeChallengeView: View {
             HandAnswerView(cooldownUntil: cooldownUntil,
                            allowsFallback: settings.allowsKeypadFallback,
                            onAnswer: answerWithFingers,
-                           onUseKeypad: { input = .keypad })
+                           onUseKeypad: switchToKeypad)
         }
+    }
+
+    /// The fingers method falls back to typing. The problems left become keypad problems:
+    /// answers of 1 to 5 could be guessed by tapping digits, since the keypad has no pause.
+    private func switchToKeypad() {
+        input = .keypad
+        problems = MathProblem.replacingUnsolved(problems, from: step)
+        answer = ""
+        cooldownUntil = nil
     }
 
     /// The keypad: a wrong answer counts only once it has as many digits as the right one.
@@ -190,7 +198,7 @@ struct WakeChallengeView: View {
     private func registerMistake() {
         mistakes += 1
         answer = ""
-        problems[step] = Self.newProblem(for: settings.method)
+        problems[step] = Self.newProblem(for: input)
     }
 
     // MARK: - Done
@@ -265,5 +273,11 @@ nonisolated struct MathProblem {
             let a = Int.random(in: 12...39), b = Int.random(in: 12...39)
             return MathProblem(text: "\(a) + \(b) − \(a + b - result)", answer: result)
         }
+    }
+
+    /// After a switch to the keypad: the problems before `step` are solved and stay, the rest
+    /// become keypad problems.
+    static func replacingUnsolved(_ problems: [MathProblem], from step: Int) -> [MathProblem] {
+        problems.indices.map { $0 < step ? problems[$0] : random() }
     }
 }
