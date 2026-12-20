@@ -8,6 +8,8 @@
 	</array>
 	<key>NSAlarmKitUsageDescription</key>
 	<string>Wake Window rings alarms between your wake-up time and your deadline.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Wake Window uses the front camera to count the fingers you hold up during the wake-up check. Video never leaves your phone and isn't saved.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIDesignRequiresCompatibility</key>

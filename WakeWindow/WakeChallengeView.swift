@@ -1,16 +1,42 @@
 import SwiftUI
 
 /// Full-screen "prove you're awake" check. Solving it cancels the rest of the morning's alarms.
+/// Answers are typed, or (the fingers method) held up to the front camera.
 struct WakeChallengeView: View {
     let morning: Morning
+    let settings: WakeCheckSettings
+
+    /// The fingers method's answers: one hand, 1 to 5 fingers.
+    static let fingerAnswers = 1...5
+    /// After a wrong fingers answer, the camera ignores the hand this long, so guessing is slow.
+    static let fingerCooldown: TimeInterval = 3
 
     @Environment(WakeModel.self) private var model
-    @State private var problems = (0..<3).map { _ in MathProblem.random() }
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    /// How answers are given right now: the setting, until the fingers method falls back to the keypad.
+    @State private var input: WakeCheckMethod
+    @State private var problems: [MathProblem]
     @State private var step = 0
     @State private var answer = ""
     @State private var mistakes = 0
+    @State private var cooldownUntil: Date?
     @State private var result: CheckIn?
     @FocusState private var fieldFocused: Bool
+
+    init(morning: Morning, settings: WakeCheckSettings) {
+        self.morning = morning
+        self.settings = settings
+        _input = State(initialValue: settings.method)
+        _problems = State(initialValue: (0..<3).map { _ in Self.newProblem(for: settings.method) })
+    }
+
+    /// Fingers problems keep their small answers after a fallback: they're fine to type too.
+    private static func newProblem(for method: WakeCheckMethod) -> MathProblem {
+        switch method {
+        case .keypad: MathProblem.random()
+        case .fingers: MathProblem.random(answerIn: fingerAnswers)
+        }
+    }
 
     var body: some View {
         ZStack {
@@ -48,35 +74,26 @@ struct WakeChallengeView: View {
             }
             .padding(.top, 24)
 
-            Spacer()
+            Spacer(minLength: 0)
 
-            Text("Prove you're awake")
-                .font(.title2.bold())
-            Text("Problem \(step + 1) of \(problems.count)")
-                .font(.subheadline)
-                .opacity(0.85)
-
-            Text("\(problems[step].text) = ?")
-                .font(.system(size: 56, weight: .bold, design: .rounded))
-                .monospacedDigit()
-                .minimumScaleFactor(0.5)
-                .lineLimit(1)
-
-            TextField("Answer", text: $answer)
-                .keyboardType(.numberPad)
-                .font(.system(size: 36, weight: .semibold, design: .rounded))
-                .multilineTextAlignment(.center)
-                .padding(.vertical, 12)
-                .background(Color.white.opacity(0.2), in: RoundedRectangle(cornerRadius: 16))
-                .focused($fieldFocused)
-                .onChange(of: answer) { _, newValue in check(newValue) }
-
-            if mistakes > 0 {
-                Text("Not quite. Try again")
-                    .font(.footnote.bold())
+            if input == .fingers, verticalSizeClass == .compact {
+                // Landscape: the problem beside the camera, so both fit.
+                HStack(spacing: 24) {
+                    VStack(spacing: 12) {
+                        problemView
+                        mistakeText
+                    }
+                    .frame(maxWidth: .infinity)
+                    answerView
+                        .frame(maxWidth: .infinity)
+                }
+            } else {
+                problemView
+                answerView
+                mistakeText
             }
 
-            Spacer()
+            Spacer(minLength: 0)
 
             Button("Not now") { model.postponeChallenge() }
                 .font(.footnote.weight(.semibold))
@@ -86,25 +103,94 @@ struct WakeChallengeView: View {
                 .opacity(0.85)
         }
         .padding(24)
-        .onAppear { fieldFocused = true }
     }
 
+    private var problemView: some View {
+        VStack(spacing: input == .fingers ? 12 : 20) {
+            Text("Prove you're awake")
+                .font(.title2.bold())
+            Text(input == .fingers
+                 ? "Problem \(step + 1) of \(problems.count) · Show the answer with your fingers"
+                 : "Problem \(step + 1) of \(problems.count)")
+                .font(.subheadline)
+                .multilineTextAlignment(.center)
+                .opacity(0.85)
+
+            Text("\(problems[step].text) = ?")
+                .font(.system(size: 56, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .minimumScaleFactor(0.5)
+                .lineLimit(1)
+        }
+    }
+
+    @ViewBuilder
+    private var mistakeText: some View {
+        if mistakes > 0 {
+            Text("Not quite. Try again")
+                .font(.footnote.bold())
+        }
+    }
+
+    @ViewBuilder
+    private var answerView: some View {
+        switch input {
+        case .keypad:
+            TextField("Answer", text: $answer)
+                .keyboardType(.numberPad)
+                .font(.system(size: 36, weight: .semibold, design: .rounded))
+                .multilineTextAlignment(.center)
+                .padding(.vertical, 12)
+                .background(Color.white.opacity(0.2), in: RoundedRectangle(cornerRadius: 16))
+                .focused($fieldFocused)
+                .onChange(of: answer) { _, newValue in check(newValue) }
+                // Also when the fingers method falls back to the keypad.
+                .onAppear { fieldFocused = true }
+        case .fingers:
+            HandAnswerView(cooldownUntil: cooldownUntil,
+                           allowsFallback: settings.allowsKeypadFallback,
+                           onAnswer: answerWithFingers,
+                           onUseKeypad: { input = .keypad })
+        }
+    }
+
+    /// The keypad: a wrong answer counts only once it has as many digits as the right one.
     private func check(_ text: String) {
         let expected = problems[step].answer
         guard let value = Int(text) else { return }
         if value == expected {
-            answer = ""
-            if step + 1 < problems.count {
-                step += 1
-            } else {
-                fieldFocused = false
-                withAnimation { result = model.completeCheckIn(for: morning) }
-            }
+            advance()
         } else if text.count >= String(expected).count {
-            mistakes += 1
-            answer = ""
-            problems[step] = MathProblem.random()
+            registerMistake()
         }
+    }
+
+    /// The fingers: a count held for a second.
+    private func answerWithFingers(_ count: Int) {
+        guard result == nil else { return }
+        if count == problems[step].answer {
+            advance()
+        } else {
+            registerMistake()
+            cooldownUntil = .now.addingTimeInterval(Self.fingerCooldown)
+        }
+    }
+
+    private func advance() {
+        answer = ""
+        if step + 1 < problems.count {
+            step += 1
+        } else {
+            fieldFocused = false
+            withAnimation { result = model.completeCheckIn(for: morning) }
+        }
+    }
+
+    /// A wrong answer: the problem is replaced, so guessing through answers doesn't work.
+    private func registerMistake() {
+        mistakes += 1
+        answer = ""
+        problems[step] = Self.newProblem(for: settings.method)
     }
 
     // MARK: - Done
@@ -141,10 +227,11 @@ struct WakeChallengeView: View {
 
 // MARK: - Math problems
 
-struct MathProblem {
+nonisolated struct MathProblem {
     let text: String
     let answer: Int
 
+    /// The keypad's problems: answers up to 118.
     static func random() -> MathProblem {
         switch Int.random(in: 0..<3) {
         case 0:
@@ -156,6 +243,27 @@ struct MathProblem {
         default:
             let a = Int.random(in: 3...9), b = Int.random(in: 6...12)
             return MathProblem(text: "\(a) × \(b)", answer: a * b)
+        }
+    }
+
+    /// The same kinds of sums with a small answer, picked first and built around: "47 − 43",
+    /// "36 ÷ 9", "7 × 8 − 53", "23 + 19 − 38". Every number shown is positive for answers 1…9.
+    static func random(answerIn range: ClosedRange<Int>) -> MathProblem {
+        assert(range.lowerBound >= 1 && range.upperBound <= 9, "built for small answers")
+        let result = Int.random(in: range)
+        switch Int.random(in: 0..<4) {
+        case 0:
+            let b = Int.random(in: 12...59)
+            return MathProblem(text: "\(b + result) − \(b)", answer: result)
+        case 1:
+            let b = Int.random(in: 3...12)
+            return MathProblem(text: "\(b * result) ÷ \(b)", answer: result)
+        case 2:
+            let a = Int.random(in: 3...9), b = Int.random(in: 6...12)
+            return MathProblem(text: "\(a) × \(b) − \(a * b - result)", answer: result)
+        default:
+            let a = Int.random(in: 12...39), b = Int.random(in: 12...39)
+            return MathProblem(text: "\(a) + \(b) − \(a + b - result)", answer: result)
         }
     }
 }

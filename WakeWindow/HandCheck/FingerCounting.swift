@@ -1,0 +1,208 @@
+import Foundation
+import CoreGraphics
+
+// Pure geometry: counts raised fingers from a hand's joints, and decides when a count has been
+// held long enough to be an answer. No Vision or camera here, so it can be unit tested.
+
+/// The 21 joints Vision finds on a hand.
+nonisolated enum HandJoint: CaseIterable, Hashable {
+    case wrist
+    case thumbCMC, thumbMP, thumbIP, thumbTip
+    case indexMCP, indexPIP, indexDIP, indexTip
+    case middleMCP, middlePIP, middleDIP, middleTip
+    case ringMCP, ringPIP, ringDIP, ringTip
+    case littleMCP, littlePIP, littleDIP, littleTip
+}
+
+nonisolated enum Finger: CaseIterable, Hashable {
+    case thumb, index, middle, ring, little
+
+    /// One letter per finger, for the debug row: T I M R L.
+    var letter: String {
+        switch self {
+        case .thumb: "T"
+        case .index: "I"
+        case .middle: "M"
+        case .ring: "R"
+        case .little: "L"
+        }
+    }
+}
+
+nonisolated struct JointPoint: Equatable {
+    var point: CGPoint
+    var confidence: Float
+}
+
+/// One hand's joints in pixel space: a normalized point times the image's width and height.
+/// Pixels keep distances true, which normalized coordinates of a non-square frame don't.
+nonisolated struct HandSkeleton: Equatable {
+    var joints: [HandJoint: JointPoint]
+
+    init(joints: [HandJoint: JointPoint]) {
+        self.joints = joints
+    }
+
+    /// From Vision's normalized points (origin bottom left) and the frame's size in pixels.
+    init(normalized: [HandJoint: JointPoint], imageSize: CGSize) {
+        joints = normalized.mapValues { joint in
+            JointPoint(point: CGPoint(x: joint.point.x * imageSize.width,
+                                      y: (1 - joint.point.y) * imageSize.height),
+                       confidence: joint.confidence)
+        }
+    }
+
+    /// The joint's position, if Vision is sure enough about it.
+    func point(_ joint: HandJoint, minConfidence: Float = FingerCounter.minConfidence) -> CGPoint? {
+        guard let found = joints[joint], found.confidence >= minConfidence else { return nil }
+        return found.point
+    }
+
+    /// Wrist to the base of the middle finger: the hand's size, whatever its distance to the camera.
+    var palmSize: CGFloat? {
+        guard let wrist = point(.wrist), let middle = point(.middleMCP) else { return nil }
+        return wrist.distance(to: middle)
+    }
+}
+
+/// Which fingers are raised. Only distances and angles are used, so the result doesn't change
+/// when the hand turns or moves closer, and the camera's frames never need rotating.
+nonisolated enum FingerCounter {
+    /// Joints Vision is less sure about than this make the whole reading unknown.
+    static let minConfidence: Float = 0.3
+    /// A long finger is raised when its tip is this much farther from the wrist than its middle
+    /// knuckle (PIP). A curled finger's tip folds back towards the palm.
+    static let reachRatio: CGFloat = 1.1
+    /// …and when it's about straight: the angle base knuckle – middle knuckle – tip, in degrees.
+    static let straightAngle: CGFloat = 150
+    /// The thumb's angle MP – IP – tip, in degrees.
+    static let thumbStraightAngle: CGFloat = 150
+    /// A raised thumb's tip is at least this many palm sizes from the base of the index finger.
+    /// A thumb folded against the index finger or across the palm is closer.
+    static let thumbReach: CGFloat = 0.5
+
+    private static let longFingers: [(Finger, mcp: HandJoint, pip: HandJoint, tip: HandJoint)] = [
+        (.index, .indexMCP, .indexPIP, .indexTip),
+        (.middle, .middleMCP, .middlePIP, .middleTip),
+        (.ring, .ringMCP, .ringPIP, .ringTip),
+        (.little, .littleMCP, .littlePIP, .littleTip),
+    ]
+
+    /// Nil when a joint the rule needs is missing or unsure.
+    static func extendedFingers(_ hand: HandSkeleton) -> [Finger: Bool]? {
+        guard let wrist = hand.point(.wrist), let palm = hand.palmSize, palm > 0 else { return nil }
+        var result: [Finger: Bool] = [:]
+
+        for (finger, mcpJoint, pipJoint, tipJoint) in longFingers {
+            guard let mcp = hand.point(mcpJoint), let pip = hand.point(pipJoint), let tip = hand.point(tipJoint)
+            else { return nil }
+            let reaches = wrist.distance(to: tip) > reachRatio * wrist.distance(to: pip)
+            let straight = angle(at: pip, from: mcp, to: tip) >= straightAngle
+            result[finger] = reaches && straight
+        }
+
+        guard let mp = hand.point(.thumbMP), let ip = hand.point(.thumbIP), let tip = hand.point(.thumbTip),
+              let indexMCP = hand.point(.indexMCP), let littleMCP = hand.point(.littleMCP)
+        else { return nil }
+        let thumbStraight = angle(at: ip, from: mp, to: tip) >= thumbStraightAngle
+        let pointsAway = tip.distance(to: littleMCP) > ip.distance(to: littleMCP)
+        let clearOfIndex = tip.distance(to: indexMCP) >= thumbReach * palm
+        result[.thumb] = thumbStraight && pointsAway && clearOfIndex
+
+        return result
+    }
+
+    /// How many fingers are raised (0…5), or nil when the hand isn't clear enough.
+    static func count(_ hand: HandSkeleton) -> Int? {
+        extendedFingers(hand)?.values.filter { $0 }.count
+    }
+
+    /// The angle at `vertex` between the lines to `a` and `b`, in degrees (0…180).
+    static func angle(at vertex: CGPoint, from a: CGPoint, to b: CGPoint) -> CGFloat {
+        let v1 = CGVector(dx: a.x - vertex.x, dy: a.y - vertex.y)
+        let v2 = CGVector(dx: b.x - vertex.x, dy: b.y - vertex.y)
+        let lengths = hypot(v1.dx, v1.dy) * hypot(v2.dx, v2.dy)
+        guard lengths > 0 else { return 0 }
+        let cosine = max(-1, min(1, (v1.dx * v2.dx + v1.dy * v2.dy) / lengths))
+        return acos(cosine) * 180 / .pi
+    }
+}
+
+/// What the camera saw in one frame.
+nonisolated struct HandReading: Equatable {
+    /// Raised fingers, or nil when no hand (or no clear hand) is in view.
+    var count: Int?
+    /// Each finger's state, for the debug row. Nil with `count`.
+    var fingers: [Finger: Bool]?
+    /// Seconds on a monotonic clock (`ProcessInfo.systemUptime`).
+    var time: TimeInterval
+}
+
+/// Turns a stream of finger counts into answers: a count from 1 to 5 becomes an answer once it's
+/// been held for `holdDuration`. Frames that disagree for less than `glitchTolerance` are ignored,
+/// so one bad frame doesn't restart the hold. After an answer, the same count is ignored until
+/// the hand changes, so it can't be judged twice by accident.
+nonisolated struct HoldTimer {
+    static let holdDuration: TimeInterval = 1.0
+    static let glitchTolerance: TimeInterval = 0.25
+    static let answers = 1...5
+
+    /// The reading being held (nil = no hand, 0 = fist). Nil before the first reading too.
+    private(set) var candidate: Int?
+    /// The last answer. It can't be given again until a different reading takes over.
+    private(set) var blocked: Int?
+    private var hasCandidate = false
+    private var since: TimeInterval = 0
+    private var lastAgreeing: TimeInterval = 0
+
+    /// Feeds one reading. Returns the answer when one is complete, else nil.
+    mutating func feed(_ count: Int?, at time: TimeInterval) -> Int? {
+        if !hasCandidate {
+            start(count, at: time)
+        } else if count == candidate {
+            lastAgreeing = time
+        } else if time - lastAgreeing > Self.glitchTolerance {
+            start(count, at: time)
+        } else {
+            return nil   // a glitch, or the start of a change: wait and see
+        }
+        guard let held = candidate, Self.answers.contains(held), held != blocked,
+              time - since >= Self.holdDuration
+        else { return nil }
+        blocked = held
+        return held
+    }
+
+    /// The current count is a possible answer that's being held (drives the ring and "Hold it…").
+    var isHolding: Bool {
+        guard hasCandidate, let held = candidate else { return false }
+        return Self.answers.contains(held) && held != blocked
+    }
+
+    /// How far the current hold is, 0…1.
+    func progress(at time: TimeInterval) -> Double {
+        guard isHolding else { return 0 }
+        return min(1, max(0, (time - since) / Self.holdDuration))
+    }
+
+    /// Forgets the hold in progress but keeps the last answer blocked. Used while the camera
+    /// pauses after a wrong answer.
+    mutating func clearProgress() {
+        hasCandidate = false
+        candidate = nil
+    }
+
+    private mutating func start(_ count: Int?, at time: TimeInterval) {
+        candidate = count
+        hasCandidate = true
+        since = time
+        lastAgreeing = time
+        if count != blocked { blocked = nil }
+    }
+}
+
+extension CGPoint {
+    nonisolated func distance(to other: CGPoint) -> CGFloat {
+        hypot(x - other.x, y - other.y)
+    }
+}

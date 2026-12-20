@@ -32,7 +32,7 @@ struct RootView: View {
         }
         .tint(Theme.accent)
         .fullScreenCover(item: $model.activeChallenge) { morning in
-            WakeChallengeView(morning: morning)
+            WakeChallengeView(morning: morning, settings: DebugLaunch.wakeCheck(model.wakeCheck))
                 .id(morning.id)   // a different morning gets a fresh check, not the last one's "done" screen
                 .environment(model)
         }
@@ -162,6 +162,25 @@ enum DebugLaunch {
     /// `-showChallenge YES`: shows the wake-up check for a test morning. Solving it logs a test
     /// check-in, which history and the streak ignore.
     static var showsChallenge: Bool { flag("showChallenge") }
+
+    /// `-wakeCheckMethod keypad|fingers`: the wake-up check uses this method, whatever the setting
+    /// says. (Not `-wakeCheck`: launch arguments shadow the user defaults key of the same name,
+    /// which is where the setting itself is saved.)
+    static func wakeCheck(_ settings: WakeCheckSettings) -> WakeCheckSettings {
+        #if DEBUG
+        if let name = UserDefaults.standard.string(forKey: "wakeCheckMethod"),
+           let method = WakeCheckMethod(rawValue: name) {
+            var settings = settings
+            settings.method = method
+            return settings
+        }
+        #endif
+        return settings
+    }
+
+    /// `-fakeFingers YES`: the fingers check shows count buttons instead of the camera, which the
+    /// Simulator doesn't have.
+    static var fakesFingers: Bool { flag("fakeFingers") }
 
     private static func flag(_ key: String) -> Bool {
         #if DEBUG
