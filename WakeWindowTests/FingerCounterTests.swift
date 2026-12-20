@@ -31,9 +31,28 @@ struct FingerCounterTests {
         #expect(FingerCounter.count(hand) == nil)
     }
 
-    @Test func anUnsureJointMakesTheCountUnknown() {
+    @Test func anUnsureRaisedFingerMakesTheCountUnknown() {
         var hand = SyntheticHand.make(raised: Set(Finger.allCases))
         hand.joints[.thumbTip]?.confidence = 0.1
+        #expect(FingerCounter.count(hand) == nil)
+
+        hand = SyntheticHand.make(raised: Set(Finger.allCases))
+        hand.joints[.ringTip]?.confidence = 0.2
+        #expect(FingerCounter.count(hand) == nil)
+    }
+
+    @Test func anUnsureFoldedFingerCountsAsLowered() {
+        // One finger up, the back of the hand to the camera: the folded tips hide behind the palm.
+        var hand = SyntheticHand.make(raised: [.index])
+        for joint: HandJoint in [.middleTip, .ringTip, .littleTip, .ringPIP, .thumbTip] {
+            hand.joints[joint]?.confidence = 0.15
+        }
+        #expect(FingerCounter.count(hand) == 1)
+    }
+
+    @Test func anUnsureWristMakesTheCountUnknown() {
+        var hand = SyntheticHand.make(raised: [.index, .middle])
+        hand.joints[.wrist]?.confidence = 0.1
         #expect(FingerCounter.count(hand) == nil)
     }
 

@@ -68,7 +68,8 @@ nonisolated struct HandSkeleton: Equatable {
 /// Which fingers are raised. Only distances and angles are used, so the result doesn't change
 /// when the hand turns or moves closer, and the camera's frames never need rotating.
 nonisolated enum FingerCounter {
-    /// Joints Vision is less sure about than this make the whole reading unknown.
+    /// Below this, a joint is Vision's guess: it can show a finger is lowered, never that it's
+    /// raised. An unsure wrist or palm makes the whole reading unknown.
     static let minConfidence: Float = 0.3
     /// A long finger is raised when its tip is this much farther from the wrist than its middle
     /// knuckle (PIP). A curled finger's tip folds back towards the palm.
@@ -88,28 +89,48 @@ nonisolated enum FingerCounter {
         (.little, .littleMCP, .littlePIP, .littleTip),
     ]
 
-    /// Nil when a joint the rule needs is missing or unsure.
+    /// Nil when the wrist or palm is missing or unsure, when a joint is missing altogether, or
+    /// when a finger Vision is unsure about looks raised.
     static func extendedFingers(_ hand: HandSkeleton) -> [Finger: Bool]? {
         guard let wrist = hand.point(.wrist), let palm = hand.palmSize, palm > 0 else { return nil }
         var result: [Finger: Bool] = [:]
 
-        for (finger, mcpJoint, pipJoint, tipJoint) in longFingers {
-            guard let mcp = hand.point(mcpJoint), let pip = hand.point(pipJoint), let tip = hand.point(tipJoint)
-            else { return nil }
-            let reaches = wrist.distance(to: tip) > reachRatio * wrist.distance(to: pip)
-            let straight = angle(at: pip, from: mcp, to: tip) >= straightAngle
-            result[finger] = reaches && straight
+        for (finger, mcp, pip, tip) in longFingers {
+            let raised = isRaised([mcp, pip, tip], in: hand) { joints in
+                let (mcp, pip, tip) = (joints[0], joints[1], joints[2])
+                let reaches = wrist.distance(to: tip) > reachRatio * wrist.distance(to: pip)
+                let straight = angle(at: pip, from: mcp, to: tip) >= straightAngle
+                return reaches && straight
+            }
+            guard let raised else { return nil }
+            result[finger] = raised
         }
 
-        guard let mp = hand.point(.thumbMP), let ip = hand.point(.thumbIP), let tip = hand.point(.thumbTip),
-              let indexMCP = hand.point(.indexMCP), let littleMCP = hand.point(.littleMCP)
-        else { return nil }
-        let thumbStraight = angle(at: ip, from: mp, to: tip) >= thumbStraightAngle
-        let pointsAway = tip.distance(to: littleMCP) > ip.distance(to: littleMCP)
-        let clearOfIndex = tip.distance(to: indexMCP) >= thumbReach * palm
-        result[.thumb] = thumbStraight && pointsAway && clearOfIndex
+        let thumbRaised = isRaised([.thumbMP, .thumbIP, .thumbTip, .indexMCP, .littleMCP], in: hand) { joints in
+            let (mp, ip, tip, indexMCP, littleMCP) = (joints[0], joints[1], joints[2], joints[3], joints[4])
+            let straight = angle(at: ip, from: mp, to: tip) >= thumbStraightAngle
+            let pointsAway = tip.distance(to: littleMCP) > ip.distance(to: littleMCP)
+            let clearOfIndex = tip.distance(to: indexMCP) >= thumbReach * palm
+            return straight && pointsAway && clearOfIndex
+        }
+        guard let thumbRaised else { return nil }
+        result[.thumb] = thumbRaised
 
         return result
+    }
+
+    /// Applies a finger's rule to its joints. With every joint sure, the rule decides. With some
+    /// unsure, Vision's guesses for them are still used, but only to say "lowered": a raised
+    /// finger is in plain view, while a folded one's tip hides behind the palm or the other
+    /// fingers. Nil when unsure joints look raised, or when a joint is missing altogether.
+    private static func isRaised(_ joints: [HandJoint], in hand: HandSkeleton,
+                                 rule: ([CGPoint]) -> Bool) -> Bool? {
+        let guesses = joints.compactMap { hand.joints[$0]?.point }
+        guard guesses.count == joints.count else { return nil }
+        let raised = rule(guesses)
+        let sure = joints.allSatisfy { hand.point($0) != nil }
+        if sure { return raised }
+        return raised ? nil : false
     }
 
     /// How many fingers are raised (0…5), or nil when the hand isn't clear enough.
