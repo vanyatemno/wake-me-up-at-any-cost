@@ -18,6 +18,13 @@
 			remoteGlobalIDString = B20000000000000000000005;
 			remoteInfo = WakeWindowWidgetsExtension;
 		};
+		C30000000000000000000007 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A1000000000000000000000B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A10000000000000000000005;
+			remoteInfo = WakeWindow;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -38,6 +45,7 @@
 		A10000000000000000000001 /* WakeWindow.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = WakeWindow.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000009 /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
 		B20000000000000000000001 /* WakeWindowWidgetsExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = WakeWindowWidgetsExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		C30000000000000000000001 /* WakeWindowTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = WakeWindowTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -79,6 +87,11 @@
 			path = WakeWindowWidgets;
 			sourceTree = "<group>";
 		};
+		C30000000000000000000002 /* WakeWindowTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = WakeWindowTests;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -96,6 +109,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C30000000000000000000004 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -106,6 +126,7 @@
 				A10000000000000000000002 /* WakeWindow */,
 				B20000000000000000000002 /* Shared */,
 				B20000000000000000000003 /* WakeWindowWidgets */,
+				C30000000000000000000002 /* WakeWindowTests */,
 				A10000000000000000000004 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -115,6 +136,7 @@
 			children = (
 				A10000000000000000000001 /* WakeWindow.app */,
 				B20000000000000000000001 /* WakeWindowWidgetsExtension.appex */,
+				C30000000000000000000001 /* WakeWindowTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -170,6 +192,29 @@
 			productReference = B20000000000000000000001 /* WakeWindowWidgetsExtension.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		C30000000000000000000005 /* WakeWindowTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C30000000000000000000009 /* Build configuration list for PBXNativeTarget "WakeWindowTests" */;
+			buildPhases = (
+				C30000000000000000000003 /* Sources */,
+				C30000000000000000000004 /* Frameworks */,
+				C30000000000000000000006 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				C30000000000000000000008 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				C30000000000000000000002 /* WakeWindowTests */,
+			);
+			name = WakeWindowTests;
+			packageProductDependencies = (
+			);
+			productName = WakeWindowTests;
+			productReference = C30000000000000000000001 /* WakeWindowTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -185,6 +230,10 @@
 					};
 					B20000000000000000000005 = {
 						CreatedOnToolsVersion = 26.0;
+					};
+					C30000000000000000000005 = {
+						CreatedOnToolsVersion = 26.0;
+						TestTargetID = A10000000000000000000005;
 					};
 				};
 			};
@@ -204,6 +253,7 @@
 			targets = (
 				A10000000000000000000005 /* WakeWindow */,
 				B20000000000000000000005 /* WakeWindowWidgetsExtension */,
+				C30000000000000000000005 /* WakeWindowTests */,
 			);
 		};
 /* End PBXProject section */
@@ -217,6 +267,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		B20000000000000000000008 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C30000000000000000000006 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -240,6 +297,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C30000000000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -247,6 +311,11 @@
 			isa = PBXTargetDependency;
 			target = B20000000000000000000005 /* WakeWindowWidgetsExtension */;
 			targetProxy = B2000000000000000000000F /* PBXContainerItemProxy */;
+		};
+		C30000000000000000000008 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A10000000000000000000005 /* WakeWindow */;
+			targetProxy = C30000000000000000000007 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -424,6 +493,48 @@
 			};
 			name = Release;
 		};
+		C3000000000000000000000A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = VF4KQ5U5KU;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.ivan.WakeWindowTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/WakeWindow.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/WakeWindow";
+			};
+			name = Debug;
+		};
+		C3000000000000000000000B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = VF4KQ5U5KU;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.ivan.WakeWindowTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/WakeWindow.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/WakeWindow";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -450,6 +561,15 @@
 			buildConfigurations = (
 				B2000000000000000000000A /* Debug */,
 				B2000000000000000000000B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C30000000000000000000009 /* Build configuration list for PBXNativeTarget "WakeWindowTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C3000000000000000000000A /* Debug */,
+				C3000000000000000000000B /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
