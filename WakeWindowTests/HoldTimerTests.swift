@@ -35,10 +35,29 @@ struct HoldTimerTests {
         #expect(Self.hold(3, from: 0, to: 3, on: &timer) == [3])
         #expect(timer.blocked == 3)
         #expect(!timer.isHolding)
-        // Hand down, then 3 again: a new answer.
-        _ = Self.hold(nil, from: 3.05, to: 3.6, on: &timer)
+        // Hand down for a moment, then 3 again: a new answer.
+        _ = Self.hold(nil, from: 3.05, to: 4.0, on: &timer)
         #expect(timer.blocked == nil)
-        #expect(Self.hold(3, from: 3.65, to: 5, on: &timer) == [3])
+        #expect(Self.hold(3, from: 4.05, to: 5.5, on: &timer) == [3])
+    }
+
+    @Test func aBriefDropoutDoesNotUnblockTheLastAnswer() {
+        var timer = HoldTimer()
+        #expect(Self.hold(4, from: 0, to: 1.2, on: &timer) == [4])
+        // Vision loses the hand for about 0.27 s, a little over the glitch tolerance.
+        _ = Self.hold(nil, from: 1.25, to: 1.52, on: &timer)
+        // The same 4, still held up while reading the next problem: not an answer again.
+        #expect(Self.hold(4, from: 1.55, to: 4.0, on: &timer).isEmpty)
+        #expect(timer.blocked == 4)
+    }
+
+    @Test func aDropoutRightAfterTheCooldownDoesNotUnblock() {
+        var timer = HoldTimer()
+        #expect(Self.hold(2, from: 0, to: 1.2, on: &timer) == [2])
+        timer.clearProgress()   // the cooldown after a wrong answer
+        #expect(timer.feed(nil, at: 4.0) == nil)   // one bad frame as the camera comes back
+        #expect(Self.hold(2, from: 4.0 + Self.frame, to: 7, on: &timer).isEmpty)
+        #expect(timer.blocked == 2)
     }
 
     @Test func aFistOrNoHandIsNeverAnAnswer() {

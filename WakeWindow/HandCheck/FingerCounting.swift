@@ -141,15 +141,19 @@ nonisolated struct HandReading: Equatable {
 /// Turns a stream of finger counts into answers: a count from 1 to 5 becomes an answer once it's
 /// been held for `holdDuration`. Frames that disagree for less than `glitchTolerance` are ignored,
 /// so one bad frame doesn't restart the hold. After an answer, the same count is ignored until
-/// the hand changes, so it can't be judged twice by accident.
+/// a different reading has lasted `releaseDuration`, so it can't be judged twice by accident.
 nonisolated struct HoldTimer {
     static let holdDuration: TimeInterval = 1.0
     static let glitchTolerance: TimeInterval = 0.25
+    /// How long a different reading (another count, a fist, no hand) must last, once it has
+    /// taken over, before the last answer can be given again. Longer than a tracking dropout,
+    /// so losing the hand for a moment doesn't count as lowering it.
+    static let releaseDuration: TimeInterval = 0.5
     static let answers = 1...5
 
     /// The reading being held (nil = no hand, 0 = fist). Nil before the first reading too.
     private(set) var candidate: Int?
-    /// The last answer. It can't be given again until a different reading takes over.
+    /// The last answer. It can't be given again until a different reading has lasted `releaseDuration`.
     private(set) var blocked: Int?
     private var hasCandidate = false
     private var since: TimeInterval = 0
@@ -165,6 +169,9 @@ nonisolated struct HoldTimer {
             start(count, at: time)
         } else {
             return nil   // a glitch, or the start of a change: wait and see
+        }
+        if candidate != blocked, time - since >= Self.releaseDuration {
+            blocked = nil   // the hand really changed
         }
         guard let held = candidate, Self.answers.contains(held), held != blocked,
               time - since >= Self.holdDuration
@@ -197,7 +204,6 @@ nonisolated struct HoldTimer {
         hasCandidate = true
         since = time
         lastAgreeing = time
-        if count != blocked { blocked = nil }
     }
 }
 
