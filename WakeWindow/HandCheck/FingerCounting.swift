@@ -158,9 +158,18 @@ nonisolated struct HoldTimer {
     private var hasCandidate = false
     private var since: TimeInterval = 0
     private var lastAgreeing: TimeInterval = 0
+    /// When the previous reading came in, whatever it was.
+    private var lastFed: TimeInterval?
 
     /// Feeds one reading. Returns the answer when one is complete, else nil.
     mutating func feed(_ count: Int?, at time: TimeInterval) -> Int? {
+        let gap = lastFed.map { time - $0 } ?? 0
+        lastFed = time
+        if gap > Self.glitchTolerance {
+            // No frames for a while (the app was in the background, the camera paused): what
+            // was held before doesn't count, so the hold starts over.
+            clearProgress()
+        }
         if !hasCandidate {
             start(count, at: time)
         } else if count == candidate {

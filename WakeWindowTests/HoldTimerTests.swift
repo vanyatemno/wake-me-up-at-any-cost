@@ -76,6 +76,16 @@ struct HoldTimerTests {
         #expect(Self.hold(5, from: 6.05, to: 7.5, on: &timer) == [5])
     }
 
+    @Test func aGapInTheFramesRestartsTheHold() {
+        var timer = HoldTimer()
+        _ = Self.hold(3, from: 0, to: 0.6, on: &timer)
+        // No frames for a minute (the app was in the background), then the same count.
+        #expect(timer.feed(3, at: 60) == nil)
+        #expect(timer.progress(at: 60) == 0)
+        #expect(Self.hold(3, from: 60 + Self.frame, to: 60.9, on: &timer).isEmpty)
+        #expect(Self.hold(3, from: 60.95, to: 61.1, on: &timer) == [3])
+    }
+
     @Test func progressFillsOverTheHold() {
         var timer = HoldTimer()
         #expect(timer.progress(at: 0) == 0)

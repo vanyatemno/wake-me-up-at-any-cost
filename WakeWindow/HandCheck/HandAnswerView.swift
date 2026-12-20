@@ -128,6 +128,9 @@ struct HandAnswerView: View {
                 lightUp()
             } else if phase != .active {
                 restoreScreen()
+                // The hold in progress ends here: back in the app, the ring starts empty and the
+                // count is held again from the first frame.
+                timer.clearProgress()
             }
         }
         .onDisappear {
