@@ -2,26 +2,46 @@
 
 You set two times:
 
-- **Start waking me at**: when the first alarm rings (for example 07:00)
-- **I must be up by**: your deadline (for example 07:30)
+- **Start waking**: when the first alarm rings (for example 07:00)
+- **Up by**: your deadline, when you must be out of bed (for example 07:30)
 
 Between them, the phone rings every few minutes. The alarms get more urgent as the deadline gets closer, and one last alarm rings at the deadline itself. Tapping **Stop** on a single alarm silences only that one. To cancel the rest of the morning, you open the app (the **I'm up** button on the alarm does that) and solve three quick math problems. Each check-in is logged as on time or late, and the app keeps an on-time streak.
 
 **Sleep goals.** You also set how much sleep you want (**Ideal sleep**, 8 h by default) and the least you can live with (**At least**, 6 h). The app works out when to go to bed for each: **Go to bed by** and **Latest bedtime**. Sleep is counted up to your first alarm, not your deadline, because the first alarm is what wakes you.
 
+**Lock-screen banner.** In the evening, a banner on the Lock Screen (and in the Dynamic Island) counts down to your ideal bedtime, then to your first alarm. Once even falling asleep right away would give you less than your minimum, it turns orange and offers two buttons: **Sleep 6 h** (move the alarm so you still get your minimum) and **+30 min**. A notification with the same two buttons arrives at that moment too. A move shifts the whole window, first alarm, deadline and every alarm in between, **for that one morning only**. In the app, **Move tomorrow's alarm** on the Today screen opens a sheet with more choices (+15, +30, +1 h, a custom time up to 3 h later) and **Undo move**.
+
+**Four screens**, behind a tab bar at the bottom: **Today** (the next alarm, tonight's countdown to bedtime, the streak), **Alarm** (the window, how often it rings, the days, a test run), **Sleep** (the goal, bedtimes, the banner) and **History** (the streak, the last 7 days, recent check-ins).
+
 The app uses **AlarmKit** (iOS 26), Apple's framework for real alarms in third-party apps. These alarms ring even when the phone is on silent or in a Focus mode, and they show on the Lock Screen like the built-in Clock alarms.
 
 ## Files
 
+Two targets: the app (`WakeWindow`) and a widget extension (`WakeWindowWidgetsExtension`) that only draws the lock-screen banner. Files in `Shared/` are compiled into both.
+
 | File | What it does |
 |---|---|
-| `WakeWindowApp.swift` | App entry point. Resyncs the alarms every time the app comes to the foreground |
-| `Models.swift` | The plan (times, interval, days), mornings, check-ins, storage |
-| `WakeModel.swift` | Turns the plan into AlarmKit alarms, cancels them after a check-in |
-| `ImUpIntent.swift` | The "I'm up" button on a ringing alarm, which opens the app |
-| `SleepGoal.swift` | Sleep goal (ideal and minimum hours) and one night's bedtimes and phases. Foundation only |
-| `ContentView.swift` | Setup screen: time pickers, quick window buttons, timeline preview, sleep goal, days, test button |
-| `WakeChallengeView.swift` | The full-screen wake-up check (3 math problems) |
+| `WakeWindow/WakeWindowApp.swift` | App entry point. Resyncs the alarms every time the app comes to the foreground, refreshes the banner when it leaves, and runs the background refresh |
+| `WakeWindow/AppDelegate.swift` | Receives the below-minimum notification's buttons, even when iOS launches the app in the background for them |
+| `WakeWindow/Models.swift` | The plan (times, interval, days), mornings, one-day moves (`MorningMove`, `MorningShift`), check-ins, storage |
+| `WakeWindow/WakeModel.swift` | Turns the plan into AlarmKit alarms, cancels them after a check-in, moves one morning, feeds the banner |
+| `WakeWindow/SleepBanner.swift` | The banner's controller: starts, updates and ends the Live Activity, schedules the notification and the background refresh, runs the 3-minute preview |
+| `WakeWindow/Design/DesignSystem.swift` | The iOS 15 look: colors and sizes (`Theme`), the page layout with its large title, cards, buttons, and the classic switch, segmented control and stepper |
+| `WakeWindow/Views/RootView.swift` | The tab bar and the four screens; shows the wake-up check full screen; debug launch arguments |
+| `WakeWindow/Views/TodayView.swift` | Today: alarms-blocked card, next alarm (with the on/off switch), tonight's countdown and **Move tomorrow's alarm**, streak |
+| `WakeWindow/Views/AlarmView.swift` | Alarm: start and deadline (wheel picker sheet), window length, ring interval, days, test run |
+| `WakeWindow/Views/SleepView.swift` | Sleep: ideal and minimum sleep, bedtimes, the lock-screen banner's settings and preview |
+| `WakeWindow/Views/HistoryView.swift` | History: on-time streak, the last 7 days, recent check-ins |
+| `WakeWindow/Views/WindowTimeline.swift` | The bar with a dot for every alarm, from the first one to the deadline |
+| `WakeWindow/Views/Formatting.swift` | How times and days are written ("7:00", "Tomorrow", "Weekdays") |
+| `WakeWindow/MoveMorningSheet.swift` | Move just the next morning: quick moves, custom time, undo |
+| `WakeWindow/ImUpIntent.swift` | The "I'm up" button on a ringing alarm, which opens the app |
+| `WakeWindow/WakeChallengeView.swift` | The full-screen wake-up check (3 math problems) |
+| `Shared/SleepGoal.swift` | Sleep goal (ideal and minimum hours) and one night's bedtimes and phases. Foundation only |
+| `Shared/SleepActivityAttributes.swift` | What the Live Activity shows: the night, the goal, the deadline, how far the morning was moved |
+| `Shared/MoveAlarmIntent.swift` | The banner's **Sleep 6 h** / **+30 min** buttons. iOS runs them in the app's process, without opening it |
+| `WakeWindowWidgets/WakeWindowWidgetsBundle.swift` | The extension's entry point |
+| `WakeWindowWidgets/SleepLiveActivity.swift` | The banner on the Lock Screen and in the Dynamic Island |
 
 ## What you need
 
@@ -29,24 +49,20 @@ The app uses **AlarmKit** (iOS 26), Apple's framework for real alarms in third-p
 - An **iPhone on iOS 26.1 or newer**, and a USB cable
 - An **Apple ID**. A free one is enough to run the app on your own phone.
 
-## 1. Create the Xcode project
+## 1. Open the project
 
-1. In Xcode, choose **File → New → Project → iOS → App**.
-2. Product Name: `WakeWindow`. Interface: **SwiftUI**. Language: **Swift**. Storage: **None**.
-3. Team: choose your Apple ID. If it isn't listed, add it under **Xcode → Settings → Accounts**. It shows up as "(Personal Team)".
-4. Organization Identifier: something unique, for example `com.yourname`.
-5. In the project navigator, delete the generated `ContentView.swift` and `WakeWindowApp.swift` (choose **Move to Trash**).
-6. Drag the 7 `.swift` files from the `WakeWindow` folder into the project's `WakeWindow` group. Tick **Copy items if needed** and the `WakeWindow` target.
+1. Open `WakeWindow.xcodeproj` in Xcode.
+2. Select the project, then for **both** targets (**WakeWindow** and **WakeWindowWidgetsExtension**) open **Signing & Capabilities** and choose your Apple ID as the Team. If it isn't listed, add it under **Xcode → Settings → Accounts**. It shows up as "(Personal Team)". Xcode signs the extension automatically, like the app.
+3. If `com.ivan.WakeWindow` is taken for your team, change the app's bundle identifier, and change the extension's to the same thing followed by `.Widgets`.
 
-## 2. Two settings that are required
+## 2. Settings that are already in place
 
-1. **Allow alarms.** Select the project → the **WakeWindow** target → the **Info** tab. Under *Custom iOS Target Properties*, click **+** and add:
-   - Key: `NSAlarmKitUsageDescription`
-   - Type: String
-   - Value: `Wake Window rings alarms between your wake-up time and your deadline.`
+You don't need to add these, but they explain why things work:
 
-   Without this key AlarmKit refuses to schedule anything.
-2. **Minimum iOS version.** On the **General** tab, set **Minimum Deployments → iOS** to **26.1** or later.
+1. **Alarms.** `WakeWindow/Info.plist` has `NSAlarmKitUsageDescription`. Without it AlarmKit refuses to schedule anything.
+2. **The banner.** It also has `NSSupportsLiveActivities` (the Live Activity), `UIBackgroundModes` → `fetch` and `BGTaskSchedulerPermittedIdentifiers` → `com.ivan.WakeWindow.sleepRefresh` (the background refresh). `WakeWindowWidgets/Info.plist` marks the extension as a WidgetKit extension.
+3. **Minimum iOS version:** 26.1, for both targets.
+4. **The look.** `UIDesignRequiresCompatibility` asks iOS for the pre-iOS 26 design. It's only a fallback: Apple is phasing the key out, and the app draws its own controls anyway (see [Design](#design)).
 
 ## 3. Run it on your iPhone
 
@@ -54,7 +70,7 @@ The app uses **AlarmKit** (iOS 26), Apple's framework for real alarms in third-p
 2. On the iPhone, open **Settings → Privacy & Security → Developer Mode** and turn it on. The phone restarts. The option only appears after the phone has been connected to Xcode once. If you don't see it, do step 3 first and come back.
 3. In Xcode's toolbar, pick your iPhone as the run destination and press **⌘R**.
 4. The first time, the phone may say the developer is untrusted. Go to **Settings → General → VPN & Device Management**, tap your Apple ID, and choose **Trust**. Then press ⌘R again.
-5. When the app asks for permission to schedule alarms, tap **Allow**.
+5. When the app asks for permission to schedule alarms, tap **Allow**. Then allow notifications: they bring the below-minimum alert. The first time a banner appears on the Lock Screen, iOS asks whether to allow Live Activities from Wake Window: tap **Allow**.
 
 After the first run, you can drop the cable: in **Window → Devices and Simulators**, tick **Connect via network**.
 
@@ -64,13 +80,30 @@ After the first run, you can drop the cable: in **Window → Devices and Simulat
 
 Run these on the real phone. The Simulator is fine for the UI, but use the phone to test alarms ringing.
 
-1. **Quick test.** Tap **Test now: 3 alarms, 1 min apart**. Lock the phone and switch it to silent. After 1 minute it should ring with "Good morning…".
+1. **Quick test.** On the **Alarm** tab, tap **Test now: 3 alarms, 1 min apart**. Lock the phone and switch it to silent. After 1 minute it should ring with "Good morning…".
 2. Tap **Stop**. The next alarm should still ring a minute later. Stopping one alarm doesn't cancel the chain.
 3. On the second alarm, tap **I'm up**. The app should open on the math check. Solve it. The third (deadline) alarm should **not** ring.
 4. **Late check-in.** Run the test again, stop all 3 alarms, then open the app. The check should appear and log you as late.
-5. **Real morning.** Set a window for tomorrow, and check that the top line says "Next: <day> · N alarms". Then try it for real.
-6. **Sleep goal.** With the first alarm at 07:00, set **Ideal sleep** to 8 h and **At least** to 6 h. The rows should say **Go to bed by** 23:00 and **Latest bedtime** 01:00. Raise **At least** past 8 h: **Ideal sleep** should follow it up. Lower **Ideal sleep** below **At least**: the minimum should follow it down. Quit and reopen the app: the goal and your alarm settings should both still be there.
-7. **Edge cases:** Focus/Do Not Disturb on, the phone locked for hours, the app swiped away from the app switcher, and the phone restarted overnight without being unlocked.
+5. **Real morning.** Set a window for tomorrow, and check that the **Next alarm** card on Today says "Tomorrow · N alarms". Then try it for real.
+6. **Sleep goal.** With the first alarm at 07:00, on the **Sleep** tab set **Ideal sleep** to 8 h and **At least** to 6 h. **Bedtimes** should say **Go to bed by** 23:00 and **Latest bedtime** 01:00. Raise **At least** past 8 h: **Ideal sleep** should follow it up. Lower **Ideal sleep** below **At least**: the minimum should follow it down. Quit and reopen the app: the goal and your alarm settings should both still be there.
+7. **Preview banner.** On the **Sleep** tab, tap **Preview lock-screen banner** and lock the phone. Within 3 minutes the banner should go through: moon and "Bedtime for your 8 h" (1 minute), bed and "Wake-up in" (1 minute), then orange "Under your 6 h minimum" with **Sleep 6 h** and **+30 min**, plus a "Preview." notification with the same buttons. Tap **+30 min**: the banner should say "Moved to … (+30 min)". Your real alarms don't change. The preview ends after 5 minutes. (While the app is suspended, the banner redraws only at its stale time, which iOS may deliver up to about a minute late. Wake the phone or open the app if a phase change seems late.)
+8. **Move from the banner (real night).** Set **Ideal sleep** and **At least** so that tonight is already below your minimum, for example the first alarm in 5 hours with a 6 h minimum. Open the app, then lock the phone. The banner should show the two buttons. Tap **+30 min**: the banner should say "Moved to … (+30 min)", and in the app the **Next alarm** card should show "Moved +30 min, just this morning". Only that morning changes: the following mornings keep the planned time. The day after, the move is gone.
+9. **Move from the notification.** Same setup, but move the latest bedtime a few minutes into the future instead. When "Under 6 h of sleep left" arrives, long-press it and tap **Sleep 6 h**. The first alarm should move to now + 6 h, rounded up to 5 minutes.
+10. **Move from the app, and undo.** On Today, tap **Move tomorrow's alarm** (orange once you're below your minimum). Try **+15 min**, then pick a custom time with the wheel and tap **Move first alarm to …**. The times at the top should follow. Tap **Undo move**: everything should go back to the plan. A move can't go more than 3 h past the planned time; the sheet says so if you try.
+11. **Edge cases:** Focus/Do Not Disturb on, the phone locked for hours, the app swiped away from the app switcher, and the phone restarted overnight without being unlocked.
+
+For the Simulator, debug builds understand these launch arguments:
+
+| Argument | Effect |
+|---|---|
+| `-skipNotificationPrompt YES` | Skips the notification permission prompt, which nobody can tap away in a screenshot run |
+| `-previewBanner YES` | Starts the preview banner on launch |
+| `-initialTab today\|alarm\|sleep\|history` | Opens on that tab |
+| `-scrollToBottom YES` | Opens every page scrolled to its end |
+| `-showMoveSheet YES` | Opens the "Move just this morning" sheet (it shows "No upcoming alarm" while alarms aren't allowed) |
+| `-showChallenge YES` | Shows the wake-up check for a test morning |
+
+For example: `xcrun simctl terminate booted com.ivan.WakeWindow; xcrun simctl launch booted com.ivan.WakeWindow -skipNotificationPrompt YES -initialTab sleep`. Terminate first: iOS may have relaunched the app in the background without the arguments. The Dynamic Island only appears in `xcrun simctl io <device> screenshot --mask=black` screenshots.
 
 If something doesn't ring, check that alarms are allowed for WakeWindow in **Settings → Apps → WakeWindow**. Then run the app from Xcode and read the red error line in the app, or the Xcode console.
 
@@ -81,6 +114,39 @@ If something doesn't ring, check that alarms are allowed for WakeWindow in **Set
 - Solving the check calls `completeCheckIn`, which cancels that morning's remaining alarms and saves the check-in.
 - The check opens automatically if you open the app from 30 minutes before your first alarm until 1 hour after your deadline. So if you wake up early, you can cancel the chain before it starts.
 - The sleep goal is saved under its own key, separate from the plan, so plans saved by older versions still load. Changing it never reschedules alarms. `WakeModel.tonight` turns the next morning that hasn't rung yet into a `SleepNight`: before **Go to bed by** you can wind down, until **Latest bedtime** you can still get your minimum, and after that you're below it.
+
+### The lock-screen banner
+
+One night has three phases, each with its own look:
+
+```
+banner appears       ideal bedtime         latest bedtime          first alarm
+(bedtime − 1 h)      (alarm − ideal)       (alarm − minimum)
+────┬───────────────────┬─────────────────────┬───────────────────────┬────
+    │ WIND DOWN          │ SLEEP NOW           │ BELOW MINIMUM         │ banner ends
+    │ countdown to bed   │ countdown to alarm  │ orange, two buttons   │
+```
+
+- `SleepBanner.refresh` (through `WakeModel.refreshBanner`) keeps one Live Activity for the upcoming night. When the app is opened during the day, it asks iOS to **schedule** the banner for the evening (`Activity.request(…, start:)`), so it appears even if the app isn't opened again. It runs on launch, when the app leaves the screen, after every alarm sync and move, and when the goal or banner settings change.
+- The banner works out its phase whenever it's drawn. It's redrawn on every update, and on its own at its *stale date*, which is set to the next phase change. So the change to **Sleep now** needs no app. The change to **Below minimum** comes from the notification (always on time, with the same buttons), a background refresh (best effort: iOS decides when, and never in the Simulator) and, while the app runs, a timer.
+- The buttons run `MoveAlarmIntent` in the app's process without opening it. A move is stored in `WakeModel.shifts` (morning id → minutes, own storage key). `WakePlan.mornings(…shifts:)` applies it to that morning's whole window, so the usual sync cancels the old alarms and schedules the moved ones. **Sleep 6 h** sets the first alarm to now + your minimum, rounded up to 5 minutes. Moves add up, are capped at 3 h after the planned time and stay before the next morning. A move is dropped once its morning is over.
+- A button from an older banner or notification (another morning) does nothing. The banner ends when the morning's alarm rings or you check in.
+- iOS keeps a Live Activity active for at most **8 hours**, then shows its last state for up to **4 more hours**. With an 8 h ideal and a 1 h lead the banner runs about 9 hours, so its final hour shows in that ended state. Swiping the banner away hides it for that night.
+
+## Design
+
+The app looks like iOS 15, in the style of the Health app: a grouped gray background, rounded cards with a colored symbol and title, big rounded numbers, a large title with today's date over it, and a tab bar along the bottom. It follows the system's light or dark mode. Each part of the app has a color: alarms orange (also the accent), sleep indigo, history green, warnings red.
+
+On iOS 26 and later, the system's own tab bar, navigation bar, toolbars, forms and lists, switches, segmented controls and prominent buttons all turn into Liquid Glass. So the app doesn't use them. `Design/DesignSystem.swift` draws the classic versions from plain shapes and system colors instead:
+
+- `TabPage`: a scrolling page whose large title gives way to a small title bar once it scrolls away, like iOS 15's navigation bar.
+- `Card`, `CardHeader`, `SectionHeader`, `CardFooter`: the Health-style cards, and the gray captions above and below them.
+- `FilledButtonStyle` and `TintedButtonStyle`: the 50 pt rounded buttons.
+- `ClassicToggleStyle`, `ClassicSegmentedControl`, `StepperControl`, `ChipButton`: the iOS 15 switch (green, with a white knob), segmented control (raised white pill), stepper (− | +) and capsule choices. VoiceOver reads them like the system controls, and every one takes taps over at least 44 pt.
+- The tab bar (`Views/RootView.swift`) is a blurred material with a hairline on top. Tapping the open tab scrolls its page to the top.
+- Sheets are full height with an opaque background: shorter sheets float inset from the screen edges on iOS 26+. Their buttons sit in the sheet itself, not in a toolbar. The time pickers are classic wheels.
+
+The system keyboard and the Lock Screen keep the current iOS look; an app can't change those.
 
 ## Known limits and next steps
 

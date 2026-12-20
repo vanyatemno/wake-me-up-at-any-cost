@@ -79,9 +79,11 @@ struct WakeChallengeView: View {
             Spacer()
 
             Button("Not now") { model.postponeChallenge() }
-                .font(.footnote)
-                .opacity(0.8)
-                .padding(.bottom, 8)
+                .font(.footnote.weight(.semibold))
+                .frame(minWidth: Theme.minTapSize, minHeight: Theme.minTapSize)
+                .contentShape(Rectangle())
+                .buttonStyle(PressableButtonStyle())
+                .opacity(0.85)
         }
         .padding(24)
         .onAppear { fieldFocused = true }
@@ -127,17 +129,10 @@ struct WakeChallengeView: View {
                     .padding(.top, 8)
             }
             Spacer()
-            Button {
+            Button("Start my day") {
                 model.closeChallenge()
-            } label: {
-                Text("Start my day")
-                    .font(.headline)
-                    .foregroundStyle(Color.orange)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(.white)
+            .buttonStyle(FilledButtonStyle(fill: .white, foreground: Theme.alarm))
         }
         .multilineTextAlignment(.center)
         .padding(24)

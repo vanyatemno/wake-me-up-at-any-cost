@@ -10,6 +10,8 @@
 	<string>Wake Window rings alarms between your wake-up time and your deadline.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
+	<key>UIDesignRequiresCompatibility</key>
+	<true/>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>
