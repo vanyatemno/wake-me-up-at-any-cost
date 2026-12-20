@@ -14,8 +14,11 @@ final class HandCamera {
         case idle
         /// Camera access was refused or is restricted.
         case denied
-        /// No front camera (the Simulator), or the session couldn't be set up.
+        /// No front camera (the Simulator), or the session couldn't be set up or restarted.
         case unavailable
+        /// Paused by the system or another app (not for going to the background). It comes
+        /// back on its own.
+        case interrupted
         case running
     }
 
@@ -35,6 +38,10 @@ final class HandCamera {
         pipeline.onReading = { [weak self] reading in
             let camera = self
             Task { @MainActor in camera?.receive(reading) }
+        }
+        pipeline.onSessionEvent = { [weak self] event in
+            let camera = self
+            Task { @MainActor in camera?.handle(event) }
         }
     }
 
@@ -69,7 +76,7 @@ final class HandCamera {
     func stop() {
         wantsRunning = false
         pipeline.stop()
-        if state == .running { state = .idle }
+        if state == .running || state == .interrupted { state = .idle }
         reading = nil
     }
 
@@ -77,18 +84,51 @@ final class HandCamera {
         guard wantsRunning else { return }
         self.reading = reading
     }
+
+    /// The session stopped or started again by itself.
+    private func handle(_ event: HandFramePipeline.SessionEvent) {
+        guard wantsRunning else { return }
+        switch event {
+        case .interrupted:
+            guard state == .running else { return }
+            state = .interrupted
+            reading = nil
+        case .resumed:
+            if state == .interrupted || state == .unavailable { state = .running }
+        case .failed:
+            state = .unavailable
+            reading = nil
+        }
+    }
 }
 
 /// The capture session and the Vision work. Runs on its own queues: `sessionQueue` for starting
 /// and stopping (both block), `videoQueue` for the frames.
 nonisolated final class HandFramePipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
                                            @unchecked Sendable {
+    /// What the session did by itself after it was started.
+    nonisolated enum SessionEvent: Sendable {
+        /// Paused by the system or another app. Not sent for going to the background, which
+        /// ends by itself when the app comes back.
+        case interrupted
+        /// Running again, after an interruption or a restart.
+        case resumed
+        /// Stopped by an error and couldn't be restarted.
+        case failed
+    }
+
     let session = AVCaptureSession()
     /// Called on the video queue with each processed frame's result. Set once, before `start`.
     var onReading: (@Sendable (HandReading) -> Void)?
+    /// Called on the session queue, or the thread a notification arrives on, when the session
+    /// stops or starts again by itself. Set once, before `start`.
+    var onSessionEvent: (@Sendable (SessionEvent) -> Void)?
 
     /// Frames are processed at most this often: plenty for a held pose, and easy on the battery.
     static let framesPerSecond: Double = 15
+    /// A runtime error this soon after the last restart is final, so a camera that keeps failing
+    /// isn't restarted in a loop.
+    static let recoveryInterval: TimeInterval = 10
 
     private let sessionQueue = DispatchQueue(label: "com.ivan.WakeWindow.camera.session")
     private let videoQueue = DispatchQueue(label: "com.ivan.WakeWindow.camera.video", qos: .userInitiated)
@@ -100,8 +140,43 @@ nonisolated final class HandFramePipeline: NSObject, AVCaptureVideoDataOutputSam
     }()
     /// Only touched on `sessionQueue`.
     private var isConfigured = false
+    /// Started and not stopped since. Only touched on `sessionQueue`.
+    private var wantsRunning = false
+    /// When a runtime error last restarted the session. Only touched on `sessionQueue`.
+    private var lastRecovery: TimeInterval?
     /// Only touched on `videoQueue`.
     private var lastProcessed: TimeInterval = 0
+    private var observers: [NSObjectProtocol] = []
+
+    override init() {
+        super.init()
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(forName: AVCaptureSession.runtimeErrorNotification, object: session,
+                               queue: nil) { [weak self] _ in
+                guard let self else { return }
+                self.sessionQueue.async { self.recover() }
+            },
+            center.addObserver(forName: AVCaptureSession.wasInterruptedNotification, object: session,
+                               queue: nil) { [weak self] notification in
+                let reason = (notification.userInfo?[AVCaptureSessionInterruptionReasonKey] as? Int)
+                    .flatMap(AVCaptureSession.InterruptionReason.init(rawValue:))
+                // In the background the session pauses, and starts again when the app comes back.
+                guard reason != .videoDeviceNotAvailableInBackground else { return }
+                self?.onSessionEvent?(.interrupted)
+            },
+            center.addObserver(forName: AVCaptureSession.interruptionEndedNotification, object: session,
+                               queue: nil) { [weak self] _ in
+                self?.onSessionEvent?(.resumed)
+            },
+        ]
+    }
+
+    deinit {
+        for observer in observers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
 
     /// Sets the session up on first use and starts it. False if the camera couldn't be used.
     func start(with device: AVCaptureDevice) async -> Bool {
@@ -109,20 +184,38 @@ nonisolated final class HandFramePipeline: NSObject, AVCaptureVideoDataOutputSam
         nonisolated(unsafe) let device = device
         return await withCheckedContinuation { continuation in
             sessionQueue.async {
+                self.wantsRunning = true
                 guard self.isConfigured || self.configure(device) else {
                     continuation.resume(returning: false)
                     return
                 }
                 if !self.session.isRunning { self.session.startRunning() }
-                continuation.resume(returning: true)
+                // A start that fails is only reported by a runtime error, so check. Interrupted
+                // (in the background, say) still counts: the session starts when that ends.
+                continuation.resume(returning: self.session.isRunning || self.session.isInterrupted)
             }
         }
     }
 
     func stop() {
         sessionQueue.async {
+            self.wantsRunning = false
             if self.session.isRunning { self.session.stopRunning() }
         }
+    }
+
+    /// After a runtime error (media services were reset, say): start the session again, once.
+    /// Runs on `sessionQueue`.
+    private func recover() {
+        guard wantsRunning else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let lastRecovery, now - lastRecovery < Self.recoveryInterval {
+            onSessionEvent?(.failed)
+            return
+        }
+        lastRecovery = now
+        session.startRunning()
+        onSessionEvent?(session.isRunning ? .resumed : .failed)
     }
 
     private func configure(_ device: AVCaptureDevice) -> Bool {

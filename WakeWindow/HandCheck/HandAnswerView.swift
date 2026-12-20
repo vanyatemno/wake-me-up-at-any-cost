@@ -52,7 +52,11 @@ struct HandAnswerView: View {
                                  text: "Camera access is off for Wake Window. Allow it in Settings to answer with your fingers.",
                                  actionTitle: "Open Settings", action: openSettings)
                 case .unavailable:
-                    messagePanel(systemImage: "video.slash.fill", text: "The front camera isn't available right now.")
+                    messagePanel(systemImage: "video.slash.fill", text: "The front camera isn't available right now.",
+                                 actionTitle: "Try again", action: retryCamera)
+                case .interrupted:
+                    messagePanel(systemImage: "video.slash.fill",
+                                 text: "The camera is busy elsewhere right now. It comes back on its own.")
                 }
             }
 
@@ -117,10 +121,12 @@ struct HandAnswerView: View {
             case .running:
                 lightUp()
             case .denied, .unavailable:
+                // The camera may have failed while running: no hand to light up any more.
+                restoreScreen()
                 // The user allows the keypad: don't make them read why the camera failed.
                 if allowsFallback { onUseKeypad() }
-            case .idle:
-                break
+            case .idle, .interrupted:
+                break   // an interruption ends by itself, or in standby
             }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -227,13 +233,15 @@ struct HandAnswerView: View {
 
     // MARK: - State
 
+    /// No frames are coming: the panel explains why, and the keypad link shows (if allowed).
     private var isBlocked: Bool {
-        !DebugLaunch.fakesFingers && (camera.state == .denied || camera.state == .unavailable)
+        guard !DebugLaunch.fakesFingers else { return false }
+        return camera.state == .denied || camera.state == .unavailable || camera.state == .interrupted
     }
 
-    /// The camera (or the debug input) is watching for a hand.
+    /// The camera (or the debug input) is watching for a hand, or paused and coming back.
     private var cameraIsOn: Bool {
-        DebugLaunch.fakesFingers || camera.state == .running
+        DebugLaunch.fakesFingers || camera.state == .running || camera.state == .interrupted
     }
 
     private var countText: String {
@@ -301,6 +309,12 @@ struct HandAnswerView: View {
         lastHandSeen = ProcessInfo.processInfo.systemUptime
         guard !DebugLaunch.fakesFingers else { return }
         // `.running` turns the screen back up (see `onChange(of: camera.state)`).
+        Task { await camera.start() }
+    }
+
+    /// The camera failed: try once more (with the keypad fallback off, the only way on).
+    private func retryCamera() {
+        lastHandSeen = ProcessInfo.processInfo.systemUptime
         Task { await camera.start() }
     }
 
