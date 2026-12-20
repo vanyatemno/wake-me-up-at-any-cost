@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="d-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFB547"/><stop offset="1" stop-color="#FF6A2A"/>
+    </linearGradient>
+    <linearGradient id="d-sky" x1="0" y1="344" x2="0" y2="788" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1E1A52"/><stop offset=".55" stop-color="#5A3C9A"/><stop offset="1" stop-color="#FF7A4A"/>
+    </linearGradient>
+    <clipPath id="d-face"><circle cx="512" cy="580" r="214"/></clipPath>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#d-bg)"/>
+  <g stroke="#fff" stroke-width="40" stroke-linecap="round">
+    <line x1="362" y1="800" x2="320" y2="868"/><line x1="662" y1="800" x2="704" y2="868"/>
+  </g>
+  <g fill="#fff">
+    <path d="M-100 0 A100 100 0 0 1 100 0 Z" transform="translate(316 338) rotate(-42)"/>
+    <path d="M-100 0 A100 100 0 0 1 100 0 Z" transform="translate(708 338) rotate(42)"/>
+    <circle cx="512" cy="580" r="262"/>
+  </g>
+  <g clip-path="url(#d-face)">
+    <rect x="298" y="366" width="428" height="428" fill="url(#d-sky)"/>
+    <circle cx="512" cy="744" r="124" fill="#FFD46B"/>
+    <rect x="298" y="744" width="428" height="60" fill="#FF8A2A"/>
+    <g fill="#fff"><circle cx="420" cy="460" r="7"/><circle cx="600" cy="440" r="6"/><circle cx="640" cy="520" r="5" opacity=".8"/></g>
+  </g>
+</svg>
