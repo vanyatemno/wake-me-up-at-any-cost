@@ -13,8 +13,12 @@ struct HandAnswerView: View {
 
     /// Without a hand in view for this long, the keypad is offered (if allowed).
     static let noHandFallbackDelay: TimeInterval = 20
+    /// Without a hand in view for this long, the camera turns off and the screen may dim and lock
+    /// again, so a check left open doesn't run the battery down.
+    static let standbyDelay: TimeInterval = 120
 
     @State private var camera = HandCamera()
+    @State private var isOnStandby = false
     @State private var timer = HoldTimer()
     @State private var lastReading: HandReading?
     @State private var lastHandSeen = ProcessInfo.processInfo.systemUptime
@@ -29,7 +33,11 @@ struct HandAnswerView: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            if DebugLaunch.fakesFingers {
+            if isOnStandby {
+                messagePanel(systemImage: "moon.zzz.fill",
+                             text: "The camera turned off after 2 minutes without seeing a hand.",
+                             actionTitle: "Turn the camera on", action: resumeCamera)
+            } else if DebugLaunch.fakesFingers {
                 fakeCameraPanel
             } else {
                 switch camera.state {
@@ -40,14 +48,15 @@ struct HandAnswerView: View {
                         .tint(.white)
                         .frame(maxWidth: .infinity, minHeight: 160)
                 case .denied:
-                    blockedPanel(text: "Camera access is off for Wake Window. Allow it in Settings to answer with your fingers.",
-                                 showsSettings: true)
+                    messagePanel(systemImage: "video.slash.fill",
+                                 text: "Camera access is off for Wake Window. Allow it in Settings to answer with your fingers.",
+                                 actionTitle: "Open Settings", action: openSettings)
                 case .unavailable:
-                    blockedPanel(text: "The front camera isn't available right now.", showsSettings: false)
+                    messagePanel(systemImage: "video.slash.fill", text: "The front camera isn't available right now.")
                 }
             }
 
-            if !isBlocked {
+            if !isBlocked, !isOnStandby {
                 TimelineView(.periodic(from: .now, by: 0.5)) { context in
                     Text(status(at: context.date))
                         .font(.subheadline.weight(.semibold))
@@ -74,11 +83,15 @@ struct HandAnswerView: View {
             await camera.start()
         }
         .task {
-            // The keypad link, once no hand has shown up for a while.
+            // Once no hand has shown up for a while: the keypad link, then standby.
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
-                if ProcessInfo.processInfo.systemUptime - lastHandSeen > Self.noHandFallbackDelay {
+                let quiet = ProcessInfo.processInfo.systemUptime - lastHandSeen
+                if quiet > Self.noHandFallbackDelay {
                     offersKeypad = true
+                }
+                if quiet > Self.standbyDelay, !isOnStandby, cameraIsOn {
+                    goOnStandby()
                 }
             }
         }
@@ -87,6 +100,7 @@ struct HandAnswerView: View {
             guard DebugLaunch.fakesFingers else { return }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1 / HandFramePipeline.framesPerSecond))
+                guard !isOnStandby else { continue }
                 handle(HandReading(count: fakeCount, fingers: nil, time: ProcessInfo.processInfo.systemUptime))
             }
         }
@@ -154,17 +168,20 @@ struct HandAnswerView: View {
         .background(Color.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
-    private func blockedPanel(text: String, showsSettings: Bool) -> some View {
+    /// A message in place of the camera, with an optional button.
+    private func messagePanel(systemImage: String, text: String,
+                              actionTitle: LocalizedStringKey? = nil,
+                              action: @escaping () -> Void = {}) -> some View {
         VStack(spacing: 12) {
-            Image(systemName: "video.slash.fill")
+            Image(systemName: systemImage)
                 .font(.system(size: 32))
                 .accessibilityHidden(true)
             Text(text)
                 .font(.subheadline)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            if showsSettings, let url = URL(string: UIApplication.openSettingsURLString) {
-                Button("Open Settings") { openURL(url) }
+            if let actionTitle {
+                Button(actionTitle, action: action)
                     .buttonStyle(FilledButtonStyle(fill: .white, foreground: Theme.alarm))
             }
         }
@@ -211,6 +228,11 @@ struct HandAnswerView: View {
         !DebugLaunch.fakesFingers && (camera.state == .denied || camera.state == .unavailable)
     }
 
+    /// The camera (or the debug input) is watching for a hand.
+    private var cameraIsOn: Bool {
+        DebugLaunch.fakesFingers || camera.state == .running
+    }
+
     private var countText: String {
         guard let count = timer.candidate else { return "–" }
         return "\(count)"
@@ -255,6 +277,28 @@ struct HandAnswerView: View {
     /// `ProcessInfo.systemUptime` for a date near now, the clock the readings use.
     private func uptime(at date: Date) -> TimeInterval {
         ProcessInfo.processInfo.systemUptime + date.timeIntervalSinceNow
+    }
+
+    private func openSettings() {
+        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+    }
+
+    // MARK: - Standby
+
+    /// No hand for `standbyDelay`: the camera stops and the screen can dim and lock again.
+    private func goOnStandby() {
+        isOnStandby = true
+        camera.stop()
+        timer.clearProgress()
+        restoreScreen()
+    }
+
+    private func resumeCamera() {
+        isOnStandby = false
+        lastHandSeen = ProcessInfo.processInfo.systemUptime
+        guard !DebugLaunch.fakesFingers else { return }
+        // `.running` turns the screen back up (see `onChange(of: camera.state)`).
+        Task { await camera.start() }
     }
 
     // MARK: - Screen
