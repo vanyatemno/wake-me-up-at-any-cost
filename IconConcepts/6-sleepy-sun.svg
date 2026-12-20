@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="f-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFF6E8"/><stop offset="1" stop-color="#FFDDB0"/>
+    </linearGradient>
+    <linearGradient id="f-sun" x1="0" y1="410" x2="0" y2="680" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFB340"/><stop offset="1" stop-color="#FF6A1F"/>
+    </linearGradient>
+    <clipPath id="f-above"><path d="M0 0 H1024 V600 H812 Q512 760 212 600 H0 Z"/></clipPath>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#f-bg)"/>
+  <circle cx="512" cy="600" r="190" fill="url(#f-sun)" clip-path="url(#f-above)"/>
+  <g stroke="#FF8A2A" stroke-width="36" stroke-linecap="round">
+    <line x1="512" y1="370" x2="512" y2="306"/>
+    <line x1="627" y1="401" x2="659" y2="346"/><line x1="397" y1="401" x2="365" y2="346"/>
+    <line x1="711" y1="485" x2="766" y2="453"/><line x1="313" y1="485" x2="258" y2="453"/>
+  </g>
+  <path d="M212 600 Q512 760 812 600" fill="none" stroke="#2B2472" stroke-width="44" stroke-linecap="round"/>
+  <g stroke="#2B2472" stroke-width="34" stroke-linecap="round">
+    <line x1="512" y1="690" x2="512" y2="752"/>
+    <line x1="392" y1="677" x2="379" y2="738"/><line x1="632" y1="677" x2="645" y2="738"/>
+    <line x1="272" y1="639" x2="248" y2="694"/><line x1="752" y1="639" x2="776" y2="694"/>
+  </g>
+</svg>

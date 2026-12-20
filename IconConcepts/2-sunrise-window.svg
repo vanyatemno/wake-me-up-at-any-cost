@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="b-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1A1745"/><stop offset="1" stop-color="#2C2675"/>
+    </linearGradient>
+    <linearGradient id="b-sky" x1="0" y1="228" x2="0" y2="796" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2B2472"/><stop offset=".45" stop-color="#7A3F96"/>
+      <stop offset=".75" stop-color="#FF6E4A"/><stop offset="1" stop-color="#FFA23A"/>
+    </linearGradient>
+    <clipPath id="b-glass"><path d="M298 796 V442 A214 214 0 0 1 726 442 V796 Z"/></clipPath>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#b-bg)"/>
+  <path d="M262 832 V442 A250 250 0 0 1 762 442 V832 Z" fill="#FFF1DC"/>
+  <g clip-path="url(#b-glass)">
+    <rect x="298" y="228" width="428" height="568" fill="url(#b-sky)"/>
+    <circle cx="512" cy="800" r="170" fill="#FFD46B" opacity=".35"/>
+    <circle cx="512" cy="800" r="140" fill="#FFD46B"/>
+    <g fill="#fff"><circle cx="390" cy="330" r="7"/><circle cx="440" cy="410" r="5" opacity=".8"/>
+      <circle cx="610" cy="300" r="6"/><circle cx="650" cy="400" r="8" opacity=".9"/><circle cx="360" cy="460" r="4" opacity=".7"/></g>
+  </g>
+  <rect x="498" y="228" width="28" height="568" fill="#FFF1DC"/>
+  <rect x="298" y="506" width="428" height="28" fill="#FFF1DC"/>
+  <rect x="222" y="812" width="580" height="44" rx="22" fill="#FFF1DC"/>
+</svg>
