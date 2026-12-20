@@ -14,6 +14,16 @@ final class WakeModel {
         }
     }
 
+    /// How much the user wants to sleep. It has its own storage key rather than a field in
+    /// `WakePlan`, whose synthesized decoding would fail on plans saved before it existed.
+    /// It doesn't change any alarm, so it never triggers a resync.
+    var sleepGoal: SleepGoal {
+        didSet {
+            guard sleepGoal != oldValue else { return }
+            Storage.save(sleepGoal, key: Keys.sleepGoal)
+        }
+    }
+
     /// The morning the wake-up check is shown for (full-screen). Set to nil to close it.
     var activeChallenge: Morning?
 
@@ -37,10 +47,12 @@ final class WakeModel {
         static let mornings = "mornings"
         static let scheduled = "scheduled"
         static let checkIns = "checkIns"
+        static let sleepGoal = "sleepGoal"
     }
 
     init() {
         plan = Storage.load(WakePlan.self, key: Keys.plan) ?? WakePlan()
+        sleepGoal = Storage.load(SleepGoal.self, key: Keys.sleepGoal) ?? SleepGoal()
         mornings = Storage.load([String: Morning].self, key: Keys.mornings) ?? [:]
         scheduled = Storage.load([ScheduledAlarm].self, key: Keys.scheduled) ?? []
         checkIns = Storage.load([String: CheckIn].self, key: Keys.checkIns) ?? [:]
@@ -170,6 +182,19 @@ final class WakeModel {
         mornings.values
             .filter { !$0.isTest && checkIns[$0.id] == nil && $0.deadline > .now }
             .min { $0.start < $1.start }
+    }
+
+    /// The next real morning whose first alarm hasn't rung yet: the one the user sleeps before.
+    /// Unlike `nextMorning`, a morning that is already ringing doesn't count, since that night is over.
+    var upcomingMorning: Morning? {
+        mornings.values
+            .filter { !$0.isTest && checkIns[$0.id] == nil && $0.start > .now }
+            .min { $0.start < $1.start }
+    }
+
+    /// Tonight's sleep, counted back from the upcoming morning's first alarm.
+    var tonight: SleepNight? {
+        upcomingMorning.map { SleepNight(morningID: $0.id, wake: $0.start, goal: sleepGoal) }
     }
 
     var nextAlarmDate: Date? {
