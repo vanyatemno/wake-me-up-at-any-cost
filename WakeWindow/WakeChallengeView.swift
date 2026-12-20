@@ -75,21 +75,17 @@ struct WakeChallengeView: View {
 
             Spacer(minLength: 0)
 
-            if input == .fingers, verticalSizeClass == .compact {
-                // Landscape: the problem beside the camera, so both fit.
-                HStack(spacing: 24) {
-                    VStack(spacing: 12) {
-                        problemView
-                        mistakeText
-                    }
-                    .frame(maxWidth: .infinity)
-                    answerView
-                        .frame(maxWidth: .infinity)
+            // One layout for both orientations, so turning the phone keeps the answer view (and
+            // the camera and hold inside it) instead of building a new one.
+            contentLayout {
+                VStack(spacing: 12) {
+                    problemView
+                    if isSideBySide { mistakeText }
                 }
-            } else {
-                problemView
+                .frame(maxWidth: isSideBySide ? .infinity : nil)
                 answerView
-                mistakeText
+                    .frame(maxWidth: isSideBySide ? .infinity : nil)
+                if !isSideBySide { mistakeText }
             }
 
             Spacer(minLength: 0)
@@ -102,6 +98,15 @@ struct WakeChallengeView: View {
                 .opacity(0.85)
         }
         .padding(24)
+    }
+
+    /// Landscape with the camera: the problem beside the camera, so both fit.
+    private var isSideBySide: Bool {
+        input == .fingers && verticalSizeClass == .compact
+    }
+
+    private var contentLayout: AnyLayout {
+        isSideBySide ? AnyLayout(HStackLayout(spacing: 24)) : AnyLayout(VStackLayout(spacing: 20))
     }
 
     private var problemView: some View {
