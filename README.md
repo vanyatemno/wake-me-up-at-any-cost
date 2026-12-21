@@ -86,7 +86,7 @@ After the first run, you can drop the cable: in **Window → Devices and Simulat
 
 Run these on the real phone. The Simulator is fine for the UI, but use the phone to test alarms ringing.
 
-1. **Quick test.** On the **Alarm** tab, tap **Test now: 3 alarms, 1 min apart**. Lock the phone and switch it to silent. After 1 minute it should ring with "Good morning…".
+1. **Quick test.** On the **Alarm** tab, tap **Test now: 3 alarms, 1 min apart**. The card then shows when the first alarm rings, with a countdown; **Restart test** starts over. Lock the phone and switch it to silent. After 1 minute it should ring with "Good morning…".
 2. Tap **Stop**. The next alarm should still ring a minute later. Stopping one alarm doesn't cancel the chain.
 3. On the second alarm, tap **I'm up**. The app should open on the math check. Solve it. The third (deadline) alarm should **not** ring.
 4. **Late check-in.** Run the test again, stop all 3 alarms, then open the app. The check should appear and log you as late.

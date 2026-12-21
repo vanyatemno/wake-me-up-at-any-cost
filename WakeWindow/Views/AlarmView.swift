@@ -401,29 +401,93 @@ private struct WakeCheckCard: View {
 
 // MARK: - Test run
 
-/// Three alarms a minute apart, to check that they really ring on this phone.
+/// Three alarms a minute apart, to check that they really ring on this phone. Once started, the
+/// card shows when the first alarm rings, so the test doesn't look like it did nothing (and a
+/// second tap doesn't quietly push the alarms back a minute).
 private struct TestRunCard: View {
     @Environment(WakeModel.self) private var model
+    /// Between the tap and the alarms being scheduled.
+    @State private var isStarting = false
+    /// The last start ended without alarms (permission refused, AlarmKit failed).
+    @State private var startFailed = false
 
     var body: some View {
         Card {
             CardHeader("Test run", systemImage: "play.circle.fill", tint: Theme.alarm)
-            Text("Three alarms, one minute apart, starting in a minute. Solve the wake-up check to stop them.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Button {
-                Task { await model.startTestRun() }
-            } label: {
-                Label("Test now: 3 alarms, 1 min apart", systemImage: "play.fill")
-            }
-            .buttonStyle(FilledButtonStyle())
-            .disabled(model.authorization == .denied)
-            if model.authorization == .denied {
-                Text("Alarms are blocked for Wake Window. Allow them in Settings first.")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.warning)
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                content(status: model.testRunStatus(at: context.date), now: context.date)
             }
         }
+    }
+
+    @ViewBuilder
+    private func content(status: TestRunStatus?, now: Date) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            switch status {
+            case .waiting(let firstAlarm):
+                statusText("First alarm at \(firstAlarm.formatted(date: .omitted, time: .standard)), in \(Self.seconds(until: firstAlarm, from: now)) s",
+                           detail: "Then two more, one minute apart. Solve the wake-up check to stop them.")
+                restartButton
+            case .ringing(let lastAlarm):
+                statusText("Test alarms ringing until \(lastAlarm.formatted(date: .omitted, time: .standard))",
+                           detail: "Solve the wake-up check to stop them.")
+                restartButton
+            case nil:
+                Text("Three alarms, one minute apart, starting in a minute. Solve the wake-up check to stop them.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(action: start) {
+                    Label("Test now: 3 alarms, 1 min apart", systemImage: "play.fill")
+                }
+                .buttonStyle(FilledButtonStyle())
+                .disabled(model.authorization == .denied || isStarting)
+                if model.authorization == .denied {
+                    warning("Alarms are blocked for Wake Window. Allow them in Settings first.")
+                } else if startFailed {
+                    warning(model.lastError ?? "Couldn't set the test alarms. Try again.")
+                }
+            }
+        }
+    }
+
+    private func statusText(_ title: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.headline)
+                .monospacedDigit()
+            Text(detail)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Starting again is allowed, but says what it does.
+    private var restartButton: some View {
+        Button("Restart test", action: start)
+            .buttonStyle(TintedButtonStyle())
+            .disabled(isStarting)
+    }
+
+    private func warning(_ text: String) -> some View {
+        Text(text)
+            .font(.footnote)
+            .foregroundStyle(Theme.warning)
+    }
+
+    private func start() {
+        isStarting = true
+        startFailed = false
+        Task {
+            await model.startTestRun()
+            startFailed = model.testRunStatus() == nil
+            isStarting = false
+        }
+    }
+
+    private static func seconds(until date: Date, from now: Date) -> Int {
+        max(1, Int(date.timeIntervalSince(now).rounded(.up)))
     }
 }
