@@ -1,8 +1,9 @@
 import SwiftUI
+import UIKit
 import AlarmKit
 
-/// The second tab: the wake-up window (start, deadline, how often it rings), the days, and a
-/// test run.
+/// The second tab: the wake-up window (start, deadline, how often it rings), the days, how the
+/// wake-up check is answered, and a test run.
 struct AlarmView: View {
     @Environment(WakeModel.self) private var model
     @State private var editing: TimeField?
@@ -42,6 +43,11 @@ struct AlarmView: View {
             CardFooter("The phone rings at the start time, keeps ringing every few minutes, and rings one last time at your deadline. Only solving the wake-up check in the app stops the chain. Stopping a single alarm doesn't.")
 
             DaysCard()
+
+            WakeCheckCard()
+            if model.wakeCheck.method == .fingers {
+                CardFooter("The camera only runs during the check. Video stays on your phone.")
+            }
 
             TestRunCard()
             CardFooter("Then lock the phone and switch it to silent. AlarmKit alarms ring anyway.")
@@ -319,6 +325,77 @@ private struct DayCircle: View {
         .animation(.easeInOut(duration: 0.15), value: isOn)
         .accessibilityLabel(Calendar.current.weekdaySymbols[day - 1])
         .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+// MARK: - Wake-up check
+
+/// How the wake-up check is answered: typed, or held up to the front camera with your fingers.
+private struct WakeCheckCard: View {
+    @Environment(WakeModel.self) private var model
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
+    @State private var cameraStatus = CameraAccess.status
+
+    var body: some View {
+        @Bindable var model = model
+
+        Card {
+            CardHeader("Wake-up check", systemImage: "hand.raised.fill", tint: Theme.alarm) {
+                Text(model.wakeCheck.method.title)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Answer with")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                ClassicSegmentedControl(title: "Answer with", options: WakeCheckMethod.allCases,
+                                        selection: $model.wakeCheck.method) { $0.title }
+            }
+
+            Text(model.wakeCheck.method == .fingers
+                 ? "Three math problems with answers from 1 to 5. Hold up the answer to the front camera for a second."
+                 : "Three math problems. Type each answer.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if model.wakeCheck.method == .fingers {
+                Toggle(isOn: $model.wakeCheck.allowsKeypadFallback) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Keypad if the camera fails")
+                            .font(.body.weight(.semibold))
+                        Text("Type the answers when the camera is off or can't see your hand")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .toggleStyle(ClassicToggleStyle())
+
+                if cameraStatus == .blocked {
+                    NoticeRow(text: model.wakeCheck.allowsKeypadFallback
+                              ? "Camera access is off for Wake Window, so the check will use the keypad. Allow the camera in Settings."
+                              : "Camera access is off for Wake Window, so the check can't be solved. Allow the camera in Settings, or turn on the keypad above.",
+                              tint: Theme.warning)
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        Button("Open Settings") { openURL(url) }
+                            .buttonStyle(TintedButtonStyle())
+                    }
+                }
+            }
+        }
+        .onAppear { cameraStatus = CameraAccess.status }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { cameraStatus = CameraAccess.status }
+        }
+        .onChange(of: model.wakeCheck.method) { _, method in
+            // Ask now, so the permission prompt doesn't first appear at 7 am.
+            guard method == .fingers, CameraAccess.status == .undetermined else { return }
+            Task {
+                _ = await CameraAccess.request()
+                cameraStatus = CameraAccess.status
+            }
+        }
     }
 }
 

@@ -41,6 +41,15 @@ final class WakeModel {
         }
     }
 
+    /// How the wake-up check is answered: keypad or fingers. Own storage key, like the banner's
+    /// settings. It changes no alarm, so it never triggers a resync.
+    var wakeCheck: WakeCheckSettings {
+        didSet {
+            guard wakeCheck != oldValue else { return }
+            Storage.save(wakeCheck, key: Keys.wakeCheck)
+        }
+    }
+
     /// The morning the wake-up check is shown for (full-screen). Set to nil to close it.
     var activeChallenge: Morning?
 
@@ -82,12 +91,14 @@ final class WakeModel {
         static let sleepGoal = "sleepGoal"
         static let banner = "banner"
         static let shifts = "shifts"
+        static let wakeCheck = "wakeCheck"
     }
 
     init() {
         plan = Storage.load(WakePlan.self, key: Keys.plan) ?? WakePlan()
         sleepGoal = Storage.load(SleepGoal.self, key: Keys.sleepGoal) ?? SleepGoal()
         banner = Storage.load(BannerSettings.self, key: Keys.banner) ?? BannerSettings()
+        wakeCheck = Storage.load(WakeCheckSettings.self, key: Keys.wakeCheck) ?? WakeCheckSettings()
         shifts = Storage.load([String: Int].self, key: Keys.shifts) ?? [:]
         mornings = Storage.load([String: Morning].self, key: Keys.mornings) ?? [:]
         scheduled = Storage.load([ScheduledAlarm].self, key: Keys.scheduled) ?? []

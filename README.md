@@ -5,7 +5,7 @@ You set two times:
 - **Start waking**: when the first alarm rings (for example 07:00)
 - **Up by**: your deadline, when you must be out of bed (for example 07:30)
 
-Between them, the phone rings every few minutes. The alarms get more urgent as the deadline gets closer, and one last alarm rings at the deadline itself. Tapping **Stop** on a single alarm silences only that one. To cancel the rest of the morning, you open the app (the **I'm up** button on the alarm does that) and solve three quick math problems. Each check-in is logged as on time or late, and the app keeps an on-time streak.
+Between them, the phone rings every few minutes. The alarms get more urgent as the deadline gets closer, and one last alarm rings at the deadline itself. Tapping **Stop** on a single alarm silences only that one. To cancel the rest of the morning, you open the app (the **I'm up** button on the alarm does that) and solve three quick math problems. You either type the answers, or (the **Fingers** check) every answer is 1 to 5 and you hold up that many fingers to the front camera. Each check-in is logged as on time or late, and the app keeps an on-time streak.
 
 **Sleep goals.** You also set how much sleep you want (**Ideal sleep**, 8 h by default) and the least you can live with (**At least**, 6 h). The app works out when to go to bed for each: **Go to bed by** and **Latest bedtime**. Sleep is counted up to your first alarm, not your deadline, because the first alarm is what wakes you.
 
@@ -17,7 +17,7 @@ The app uses **AlarmKit** (iOS 26), Apple's framework for real alarms in third-p
 
 ## Files
 
-Two targets: the app (`WakeWindow`) and a widget extension (`WakeWindowWidgetsExtension`) that only draws the lock-screen banner. Files in `Shared/` are compiled into both.
+Three targets: the app (`WakeWindow`), a widget extension (`WakeWindowWidgetsExtension`) that only draws the lock-screen banner, and the unit tests (`WakeWindowTests`). Files in `Shared/` are compiled into the app and the extension.
 
 | File | What it does |
 |---|---|
@@ -29,14 +29,19 @@ Two targets: the app (`WakeWindow`) and a widget extension (`WakeWindowWidgetsEx
 | `WakeWindow/Design/DesignSystem.swift` | The iOS 15 look: colors and sizes (`Theme`), the page layout with its large title, cards, buttons, and the classic switch, segmented control and stepper |
 | `WakeWindow/Views/RootView.swift` | The tab bar and the four screens; shows the wake-up check full screen; debug launch arguments |
 | `WakeWindow/Views/TodayView.swift` | Today: alarms-blocked card, next alarm (with the on/off switch), tonight's countdown and **Move tomorrow's alarm**, streak |
-| `WakeWindow/Views/AlarmView.swift` | Alarm: start and deadline (wheel picker sheet), window length, ring interval, days, test run |
+| `WakeWindow/Views/AlarmView.swift` | Alarm: start and deadline (wheel picker sheet), window length, ring interval, days, how the wake-up check is answered, test run |
 | `WakeWindow/Views/SleepView.swift` | Sleep: ideal and minimum sleep, bedtimes, the lock-screen banner's settings and preview |
 | `WakeWindow/Views/HistoryView.swift` | History: on-time streak, the last 7 days, recent check-ins |
 | `WakeWindow/Views/WindowTimeline.swift` | The bar with a dot for every alarm, from the first one to the deadline |
 | `WakeWindow/Views/Formatting.swift` | How times and days are written ("7:00", "Tomorrow", "Weekdays") |
 | `WakeWindow/MoveMorningSheet.swift` | Move just the next morning: quick moves, custom time, undo |
 | `WakeWindow/ImUpIntent.swift` | The "I'm up" button on a ringing alarm, which opens the app |
-| `WakeWindow/WakeChallengeView.swift` | The full-screen wake-up check (3 math problems) |
+| `WakeWindow/WakeChallengeView.swift` | The full-screen wake-up check (3 math problems), typed or with fingers; `MathProblem` |
+| `WakeWindow/HandCheck/WakeCheckSettings.swift` | The check's settings (keypad or fingers, keypad fallback), camera permission |
+| `WakeWindow/HandCheck/FingerCounting.swift` | Pure geometry: counts raised fingers from a hand's 21 joints (`FingerCounter`), and turns a held count into an answer (`HoldTimer`) |
+| `WakeWindow/HandCheck/HandCamera.swift` | The front camera and Vision's hand-pose request, about 15 frames a second; the camera preview |
+| `WakeWindow/HandCheck/HandAnswerView.swift` | The fingers answer: preview, count ring, status line, keypad fallback |
+| `WakeWindowTests/` | Unit tests (Swift Testing) for the problems, the finger counting, the hold timer and the settings |
 | `Shared/SleepGoal.swift` | Sleep goal (ideal and minimum hours) and one night's bedtimes and phases. Foundation only |
 | `Shared/SleepActivityAttributes.swift` | What the Live Activity shows: the night, the goal, the deadline, how far the morning was moved |
 | `Shared/MoveAlarmIntent.swift` | The banner's **Sleep 6 h** / **+30 min** buttons. iOS runs them in the app's process, without opening it |
@@ -61,8 +66,9 @@ You don't need to add these, but they explain why things work:
 
 1. **Alarms.** `WakeWindow/Info.plist` has `NSAlarmKitUsageDescription`. Without it AlarmKit refuses to schedule anything.
 2. **The banner.** It also has `NSSupportsLiveActivities` (the Live Activity), `UIBackgroundModes` → `fetch` and `BGTaskSchedulerPermittedIdentifiers` → `com.ivan.WakeWindow.sleepRefresh` (the background refresh). `WakeWindowWidgets/Info.plist` marks the extension as a WidgetKit extension.
-3. **Minimum iOS version:** 26.1, for both targets.
-4. **The look.** `UIDesignRequiresCompatibility` asks iOS for the pre-iOS 26 design. It's only a fallback: Apple is phasing the key out, and the app draws its own controls anyway (see [Design](#design)).
+3. **The fingers check.** `NSCameraUsageDescription` explains the camera. The app asks for it when you pick **Fingers** on the Alarm tab, so the prompt doesn't first appear at 7 am.
+4. **Minimum iOS version:** 26.1, for both targets.
+5. **The look.** `UIDesignRequiresCompatibility` asks iOS for the pre-iOS 26 design. It's only a fallback: Apple is phasing the key out, and the app draws its own controls anyway (see [Design](#design)).
 
 ## 3. Run it on your iPhone
 
@@ -90,7 +96,9 @@ Run these on the real phone. The Simulator is fine for the UI, but use the phone
 8. **Move from the banner (real night).** Set **Ideal sleep** and **At least** so that tonight is already below your minimum, for example the first alarm in 5 hours with a 6 h minimum. Open the app, then lock the phone. The banner should show the two buttons. Tap **+30 min**: the banner should say "Moved to … (+30 min)", and in the app the **Next alarm** card should show "Moved +30 min, just this morning". Only that morning changes: the following mornings keep the planned time. The day after, the move is gone.
 9. **Move from the notification.** Same setup, but move the latest bedtime a few minutes into the future instead. When "Under 6 h of sleep left" arrives, long-press it and tap **Sleep 6 h**. The first alarm should move to now + 6 h, rounded up to 5 minutes.
 10. **Move from the app, and undo.** On Today, tap **Move tomorrow's alarm** (orange once you're below your minimum). Try **+15 min**, then pick a custom time with the wheel and tap **Move first alarm to …**. The times at the top should follow. Tap **Undo move**: everything should go back to the plan. A move can't go more than 3 h past the planned time; the sheet says so if you try.
-11. **Edge cases:** Focus/Do Not Disturb on, the phone locked for hours, the app swiped away from the app switcher, and the phone restarted overnight without being unlocked.
+11. **Fingers check.** On the **Alarm** tab, under **Wake-up check**, pick **Fingers** and allow the camera. Start a test run and tap **I'm up**. Every answer is 1 to 5: hold up that many fingers to the front camera. The ring fills over a second, then the next problem appears. Lower your hand between answers. Hold a wrong count: "Not quite" appears, the problem changes and the camera pauses for 3 seconds. Try it in a dim room too: the screen goes to full brightness to light your hand. Leave it for 2 minutes without a hand: the camera turns off and the phone can lock again; **Turn the camera on** brings it back. In a debug build, the row of letters under the status (T I M R L) shows which fingers the app counts.
+12. **Camera off.** In **Settings → Apps → WakeWindow**, turn the camera off. With **Keypad if the camera fails** on, the check opens on the keypad. With it off, the check shows **Open Settings** only, and the Alarm tab warns that the check can't be solved.
+13. **Edge cases:** Focus/Do Not Disturb on, the phone locked for hours, the app swiped away from the app switcher, and the phone restarted overnight without being unlocked.
 
 For the Simulator, debug builds understand these launch arguments:
 
@@ -102,8 +110,12 @@ For the Simulator, debug builds understand these launch arguments:
 | `-scrollToBottom YES` | Opens every page scrolled to its end |
 | `-showMoveSheet YES` | Opens the "Move just this morning" sheet (it shows "No upcoming alarm" while alarms aren't allowed) |
 | `-showChallenge YES` | Shows the wake-up check for a test morning |
+| `-wakeCheckMethod keypad\|fingers` | The wake-up check uses this method, whatever the setting says |
+| `-fakeFingers YES` | The fingers check shows count buttons instead of the camera, which the Simulator doesn't have |
 
-For example: `xcrun simctl terminate booted com.ivan.WakeWindow; xcrun simctl launch booted com.ivan.WakeWindow -skipNotificationPrompt YES -initialTab sleep`. Terminate first: iOS may have relaunched the app in the background without the arguments. The Dynamic Island only appears in `xcrun simctl io <device> screenshot --mask=black` screenshots.
+For example: `xcrun simctl terminate booted com.ivan.WakeWindow; xcrun simctl launch booted com.ivan.WakeWindow -skipNotificationPrompt YES -initialTab sleep`.
+
+The unit tests run in the Simulator: `xcodebuild test -project WakeWindow.xcodeproj -scheme WakeWindow -destination 'platform=iOS Simulator,name=<a simulator>'`, or **⌘U** in Xcode. Terminate first: iOS may have relaunched the app in the background without the arguments. The Dynamic Island only appears in `xcrun simctl io <device> screenshot --mask=black` screenshots.
 
 If something doesn't ring, check that alarms are allowed for WakeWindow in **Settings → Apps → WakeWindow**. Then run the app from Xcode and read the red error line in the app, or the Xcode console.
 
@@ -112,6 +124,8 @@ If something doesn't ring, check that alarms are allowed for WakeWindow in **Set
 - Every time the app opens, `WakeModel.syncAlarms()` keeps the **next 3 mornings** scheduled as fixed-date AlarmKit alarms. It cancels alarms that no longer match your plan and adds the missing ones.
 - Each morning is a chain: `start, start + interval, …, deadline` (at most 15 alarms).
 - Solving the check calls `completeCheckIn`, which cancels that morning's remaining alarms and saves the check-in.
+- **The fingers check.** `HandCamera` runs the front camera and Vision's `VNDetectHumanHandPoseRequest` on about 15 frames a second, on the phone; frames are never stored. `FingerCounter` counts a long finger as raised when it's about straight (150° or more at the middle knuckle) and its tip is clearly farther from the wrist than that knuckle. The thumb counts when it's straight, points away from the little finger and is clear of the index finger. A finger Vision can't see clearly (a folded tip hidden behind the palm) counts as lowered, unless what Vision guesses for it looks raised: then the reading is unknown. Only distances and angles are used, so a turned or distant hand counts the same. `HoldTimer` turns a count of 1 to 5 held for a second into an answer, ignores a fist, and won't judge the same count twice until the hand changes. A wrong answer brings a new problem and a 3-second pause, so guessing is slower than solving. The problems are built backwards from an answer of 1 to 5: `47 − 43`, `36 ÷ 9`, `7 × 8 − 53`, `23 + 19 − 38`. When the check falls back to the keypad, the problems left become keypad problems, since the keypad has no pause and 1 to 5 could be guessed by tapping.
+- The check's settings are saved under their own key (`wakeCheck`), like the sleep goal, so older plans still load.
 - The check opens automatically if you open the app from 30 minutes before your first alarm until 1 hour after your deadline. So if you wake up early, you can cancel the chain before it starts.
 - The sleep goal is saved under its own key, separate from the plan, so plans saved by older versions still load. Changing it never reschedules alarms. `WakeModel.tonight` turns the next morning that hasn't rung yet into a `SleepNight`: before **Go to bed by** you can wind down, until **Latest bedtime** you can still get your minimum, and after that you're below it.
 
@@ -154,4 +168,6 @@ The system keyboard and the Lock Screen keep the current iOS look; an app can't 
 - The banner's change to **Below minimum** relies on the notification, the background refresh or the app running. If notifications are off and iOS skips the refresh, the banner may still show **Sleep now** until the app runs again, for example when you open it.
 - Alarms use the system sound. AlarmKit can play custom `.caf` sounds (`sound: .named("…")`), for example a gentler sound early in the window and a harsher one at the deadline.
 - "Smart" wake-up based on your sleep phase isn't possible from the iPhone alone. It would need an Apple Watch app that reads motion and heart rate during the night.
+- The finger-counting thresholds (`FingerCounter`'s `static let`s) were set from hand geometry, not tuned on many hands. A thumb held tight against the index finger is the most likely misread. Use the debug finger row to tune them.
+- Hand detection gets worse in very low light. Full screen brightness helps, but a pitch-dark room can still fail; that's what **Keypad if the camera fails** is for.
 - Ideas: a harder check (walk to a spot, scan a barcode in the bathroom), a share-your-streak accountability buddy.
