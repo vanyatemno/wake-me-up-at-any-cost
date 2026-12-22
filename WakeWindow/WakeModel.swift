@@ -60,6 +60,9 @@ final class WakeModel {
 
     /// The morning the wake-up check is shown for (full-screen). Set to nil to close it.
     var activeChallenge: Morning?
+    /// Counts the checks shown, so each one starts from its first problem. The morning alone
+    /// doesn't tell them apart: a day can have a second window.
+    private(set) var challengeSession = 0
 
     private(set) var mornings: [String: Morning]
     private(set) var scheduled: [ScheduledAlarm]
@@ -94,6 +97,8 @@ final class WakeModel {
     @ObservationIgnored private var postponedMorningID: String?
     /// The alarms that were ringing at the last update, to notice when another one starts.
     @ObservationIgnored private var alertingIDs: Set<UUID> = []
+    /// The check on screen belongs to no morning, so it stays until it's closed.
+    @ObservationIgnored private var isPreviewingChallenge = false
     @ObservationIgnored private var syncDelay: Task<Void, Never>?
     /// An edit is waiting for its sync (see `scheduleSync`).
     @ObservationIgnored private(set) var isSyncWaiting = false
@@ -186,6 +191,8 @@ final class WakeModel {
 
     func appBecameActive() async {
         loadIfNeeded()
+        // First, so yesterday's check isn't what the user comes back to while the alarms sync.
+        updateChallenge(replacingSolved: true)
         authorization = AlarmManager.shared.authorizationState
         if authorization == .notDetermined {
             await requestAuthorization()
@@ -271,7 +278,7 @@ final class WakeModel {
             // The night is over once its alarm rings: the sleep banner leaves the lock screen.
             Task { await sleepBanner.endActivities(for: morningID) }
         }
-        updateChallenge()
+        updateChallenge(replacingSolved: !started.isEmpty)
     }
 
     // MARK: - Test run
@@ -335,14 +342,14 @@ final class WakeModel {
             try? AlarmManager.shared.stop(id: alarm.id)
         }
         postponedMorningID = nil
-        updateChallenge()
+        updateChallenge(replacingSolved: true)
     }
 
     /// "Not now": hide the check. It comes back when the next alarm rings, or when the app is
     /// opened again.
     func postponeChallenge() {
         postponedMorningID = activeChallenge?.id
-        activeChallenge = nil
+        closeChallenge()
     }
 
     /// The morning whose alarms are ringing (or have rung) and that still waits for its check.
@@ -357,12 +364,13 @@ final class WakeModel {
     func openCheck() {
         guard let morning = underwayMorning() else { return }
         postponedMorningID = nil
-        activeChallenge = morning
+        showChallenge(morning)
     }
 
     /// "Start my day": just close. Another morning still waiting for a check-in comes back
     /// on the next alarm or the next time the app opens, not on top of this screen.
     func closeChallenge() {
+        isPreviewingChallenge = false
         activeChallenge = nil
     }
 
@@ -379,12 +387,24 @@ final class WakeModel {
         save()
     }
 
-    private func updateChallenge() {
-        guard activeChallenge == nil,
-              let morning = DueCheck.morning(in: mornings, checkIns: checkIns, now: .now),
-              morning.id != postponedMorningID
-        else { return }
+    /// Opens the check that's due, and closes or replaces one whose time is over.
+    private func updateChallenge(replacingSolved: Bool = false) {
+        guard !isPreviewingChallenge else { return }
+        let next = DueCheck.next(open: activeChallenge, replacingSolved: replacingSolved,
+                                 in: mornings, checkIns: checkIns, now: .now)
+        guard next != activeChallenge, next == nil || next?.id != postponedMorningID else { return }
+        showChallenge(next)
+    }
+
+    private func showChallenge(_ morning: Morning?) {
+        if morning != nil { challengeSession += 1 }
         activeChallenge = morning
+    }
+
+    /// `-showChallenge YES`: the check for a test morning that has no alarms.
+    func previewChallenge() {
+        isPreviewingChallenge = true
+        showChallenge(Morning.testRun())
     }
 
     // MARK: - Summary for the UI

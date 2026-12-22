@@ -33,13 +33,11 @@ struct RootView: View {
         .tint(Theme.accent)
         .fullScreenCover(item: $model.activeChallenge) { morning in
             WakeChallengeView(morning: morning, settings: DebugLaunch.wakeCheck(model.wakeCheck))
-                .id(morning.id)   // a different morning gets a fresh check, not the last one's "done" screen
+                .id(model.challengeSession)   // each check starts fresh, not on the last one's "done" screen
                 .environment(model)
         }
         .task {
-            if DebugLaunch.showsChallenge, model.activeChallenge == nil {
-                model.activeChallenge = Morning.testRun()
-            }
+            if DebugLaunch.showsChallenge, model.activeChallenge == nil { model.previewChallenge() }
         }
     }
 

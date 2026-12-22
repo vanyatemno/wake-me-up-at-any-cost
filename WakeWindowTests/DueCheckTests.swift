@@ -51,4 +51,41 @@ struct DueCheckTests {
         // Switched on after the last alarm: nothing to solve.
         #expect(due(F.morning(22, armedAt: F.time(22, 7, 40)), at: F.time(22, 7, 41)) == nil)
     }
+
+    // MARK: - The check on screen
+
+    private func next(open: Morning?, replacingSolved: Bool = false, _ mornings: Morning...,
+                      checkIns: [String: CheckIn] = [:], at now: Date) -> Morning? {
+        DueCheck.next(open: open, replacingSolved: replacingSolved,
+                      in: Dictionary(uniqueKeysWithValues: mornings.map { ($0.id, $0) }), checkIns: checkIns, now: now)
+    }
+
+    @Test func aDueCheckOpensAndStays() {
+        #expect(next(open: nil, morning, at: F.time(22, 7, 5)) == morning)
+        #expect(next(open: morning, morning, at: F.time(22, 8, 30)) == morning)
+        #expect(next(open: nil, morning, at: F.time(22, 5, 0)) == nil)
+    }
+
+    /// Left open overnight: yesterday's check closes, or today's takes its place.
+    @Test func anUnsolvedCheckClosesWhenItsMorningIsOver() {
+        let today = F.morning(23)
+        #expect(next(open: morning, morning, at: F.time(22, 8, 31)) == nil)
+        #expect(next(open: morning, today, at: F.time(22, 21, 0)) == nil)
+        #expect(next(open: morning, today, at: F.time(23, 7, 0)) == today)
+    }
+
+    @Test func aSolvedCheckStaysUntilTheNextOneIsNeeded() {
+        let today = F.morning(23)
+        let solved = F.solved(F.checkIn(morning, at: F.time(22, 7, 5)))
+        #expect(next(open: morning, today, checkIns: solved, at: F.time(23, 7, 0)) == morning)
+        #expect(next(open: morning, replacingSolved: true, today, checkIns: solved, at: F.time(23, 7, 0)) == today)
+        #expect(next(open: morning, replacingSolved: true, today, checkIns: solved, at: F.time(22, 21, 0)) == morning)
+    }
+
+    /// Two windows on one day have the same id, so only the times tell the new check apart.
+    @Test func aSecondWindowOnTheSameDayReplacesTheSolvedOne() {
+        let later = F.morning(22, plan: F.plan(hour: 9), armedAt: F.time(22, 7, 40))
+        let solved = F.solved(F.checkIn(morning, at: F.time(22, 7, 5)))
+        #expect(next(open: morning, replacingSolved: true, later, checkIns: solved, at: F.time(22, 9, 0)) == later)
+    }
 }

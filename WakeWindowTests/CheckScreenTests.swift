@@ -50,4 +50,22 @@ struct CheckScreenTests {
         await model.appBecameActive()
         #expect(model.activeChallenge?.id == "today")
     }
+
+    @Test func everyCheckShownIsANewOne() throws {
+        let model = try Self.model(Self.morning("today", startedMinutesAgo: 7))
+        model.imUpTapped()
+        let first = model.challengeSession
+        model.imUpTapped()
+        #expect(model.challengeSession == first)   // still the same check: its progress stays
+        model.postponeChallenge()
+        model.imUpTapped()
+        #expect(model.challengeSession == first + 1)
+    }
+
+    @Test func aCheckWhoseTimeIsOverCloses() async throws {
+        let model = try Self.model(Self.morning("yesterday", startedMinutesAgo: 24 * 60))
+        model.activeChallenge = Self.morning("yesterday", startedMinutesAgo: 24 * 60)
+        await model.syncAlarms()
+        #expect(model.activeChallenge == nil)
+    }
 }
