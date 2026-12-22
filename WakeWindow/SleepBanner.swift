@@ -94,11 +94,11 @@ final class SleepBanner {
 
     /// Brings the banner, the notification and the background refresh in line with `state`, the
     /// upcoming night (nil when there is none). `canStart` tells whether the app is on screen:
-    /// iOS only lets a foreground app start a Live Activity.
+    /// iOS only lets a foreground app start a Live Activity. `movedAt` is when that morning was moved.
     /// Returns when the banner next changes phase, for the in-app timer.
     @discardableResult
     func apply(_ state: SleepActivityAttributes.ContentState?, settings: BannerSettings,
-               canStart: Bool) async -> Date? {
+               movedAt: Date?, canStart: Bool) async -> Date? {
         await refreshPermissions()
         // Read after the await: the round trip above can take a while.
         let now = Date.now
@@ -167,7 +167,7 @@ final class SleepBanner {
         }
 
         // 5–6. The notification at the latest bedtime, and a background refresh at the next change.
-        await scheduleBelowMinimumNotification(for: state, now: now)
+        await scheduleBelowMinimumNotification(for: state, movedAt: movedAt, now: now)
         let next = night.nextBoundary(after: now)
         submitBackgroundRefresh(at: next)
         return next
@@ -370,13 +370,18 @@ final class SleepBanner {
             sound: .default)
     }
 
-    private func scheduleBelowMinimumNotification(for state: SleepActivityAttributes.ContentState, now: Date) async {
+    /// Whether the "under 6 h left" notification is due at `latestBedtime`. Not when that's within
+    /// minutes of a move ("Sleep 6 h" puts it right about then): the user just acted on it.
+    nonisolated static func shouldWarn(at latestBedtime: Date, movedAt: Date?, now: Date) -> Bool {
+        guard latestBedtime > now else { return false }
+        return movedAt.map { latestBedtime.timeIntervalSince($0) > 15 * 60 } ?? true
+    }
+
+    private func scheduleBelowMinimumNotification(for state: SleepActivityAttributes.ContentState,
+                                                  movedAt: Date?, now: Date) async {
         let id = SleepBannerIDs.notification(for: state.night.morningID)
         await removePendingNotifications(keeping: id)
-        // Right after a move the new latest bedtime is about now. The user just acted, so no
-        // second nudge within minutes.
-        let quietPeriod: TimeInterval = state.movedMinutes > 0 ? 15 * 60 : 0
-        guard state.night.latestBedtime > now.addingTimeInterval(quietPeriod) else {
+        guard Self.shouldWarn(at: state.night.latestBedtime, movedAt: movedAt, now: now) else {
             await Self.removeNotifications([id], delivered: false)
             return
         }

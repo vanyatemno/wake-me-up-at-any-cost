@@ -75,9 +75,11 @@ final class WakeModel {
     /// One-day moves: morning id → minutes later than planned (0…180). Kept on their own key,
     /// never inside `Morning` or `WakePlan`, and dropped once their morning is over.
     private(set) var shifts: [String: Int]
+    /// When each of those moves was made, by morning id.
+    @ObservationIgnored private(set) var movedAt: [String: Date] = [:]
 
     /// The moves the last change of the wake-up time dropped, and the plan they were made for.
-    @ObservationIgnored private var droppedShifts: (plan: WakePlan, shifts: [String: Int])?
+    @ObservationIgnored private var droppedShifts: (plan: WakePlan, shifts: [String: Int], movedAt: [String: Date])?
 
     /// Explains a move that didn't go as asked: it hit a limit, or there was nothing to move.
     /// Nil after a move that went as asked.
@@ -118,6 +120,7 @@ final class WakeModel {
         static let sleepGoal = "sleepGoal"
         static let banner = "banner"
         static let shifts = "shifts"
+        static let movedAt = "movedAt"
         static let wakeCheck = "wakeCheck"
         static let lastValidPlan = "lastValidPlan"
         static let all = [plan, mornings, scheduled, checkIns, sleepGoal, banner, shifts, wakeCheck]
@@ -160,6 +163,7 @@ final class WakeModel {
         banner = storage.load(BannerSettings.self, key: Keys.banner) ?? BannerSettings()
         wakeCheck = storage.load(WakeCheckSettings.self, key: Keys.wakeCheck) ?? WakeCheckSettings()
         shifts = storage.load([String: Int].self, key: Keys.shifts) ?? [:]
+        movedAt = storage.load([String: Date].self, key: Keys.movedAt) ?? [:]
         mornings = storage.load([String: Morning].self, key: Keys.mornings) ?? [:]
         scheduled = storage.load([ScheduledAlarm].self, key: Keys.scheduled) ?? []
         checkIns = storage.load([String: CheckIn].self, key: Keys.checkIns) ?? [:]
@@ -677,6 +681,8 @@ final class WakeModel {
             guard minutes != current else { return }
             shifts[morning.id] = minutes == 0 ? nil : minutes
             storage.save(shifts, key: Keys.shifts)
+            movedAt[morning.id] = minutes == 0 ? nil : now
+            storage.save(movedAt, key: Keys.movedAt)
             mornings[morning.id] = morning.moved(byMinutes: minutes - current)
             save()
             // The alarms first: removing a notification can take seconds, and the phone may be
@@ -717,9 +723,11 @@ final class WakeModel {
     /// the wheel away and back again, before leaving the app, changes nothing.
     private func shiftsKept(from old: WakePlan) -> [String: Int] {
         let kept = MorningShift.kept(shifts, from: old, to: plan)
-        if kept != shifts { droppedShifts = (old, shifts) }
+        if kept != shifts { droppedShifts = (old, shifts, movedAt) }
         guard kept.isEmpty, let droppedShifts else { return kept }
-        return MorningShift.kept(droppedShifts.shifts, from: droppedShifts.plan, to: plan)
+        let restored = MorningShift.kept(droppedShifts.shifts, from: droppedShifts.plan, to: plan)
+        if !restored.isEmpty { movedAt = droppedShifts.movedAt }
+        return restored
     }
 
     private func keepShifts(_ kept: [String: Int]) {
@@ -727,6 +735,8 @@ final class WakeModel {
         shifts = kept
         lastMoveMessage = nil   // it may be about a move that's gone
         storage.save(shifts, key: Keys.shifts)
+        movedAt = movedAt.filter { shifts[$0.key] != nil }
+        storage.save(movedAt, key: Keys.movedAt)
     }
 
     private func timeText(_ date: Date) -> String {
@@ -780,7 +790,9 @@ final class WakeModel {
     func refreshBanner() async {
         guard isLoaded else { return }
         await bannerJob.run {
-            let next = await self.sleepBanner.apply(self.bannerState, settings: self.banner,
+            let state = self.bannerState
+            let next = await self.sleepBanner.apply(state, settings: self.banner,
+                                                    movedAt: state.flatMap { self.movedAt[$0.night.morningID] },
                                                     canStart: UIApplication.shared.applicationState == .active)
             self.sleepBanner.refresh(at: next) { [weak self] in await self?.refreshBanner() }
         }
