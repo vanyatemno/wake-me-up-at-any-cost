@@ -245,4 +245,28 @@ struct TimeZoneTests {
         #expect(CheckIn.missed(inSydney).covers(inSydney))
         #expect(added(inLosAngeles, checkIn: .missed(inSydney)) == 7)
     }
+
+    /// The whole trip: the 22nd is solved in Sydney, where the 23rd's alarms are set. After landing
+    /// nothing rings on the 22nd, and the 23rd rings on the 23rd.
+    @Test func onlyTheNextMorningIsSetAgainInLosAngeles() {
+        let solvedAt = Self.time(22, 9, 0, in: Self.sydney), landed = Self.time(22, 6, 15, in: Self.losAngeles)
+        let inSydney = Fixture.plan().mornings(endingAfter: Self.time(22, 0, 0, in: Self.sydney), limit: 2, calendar: Self.sydney)
+        let stored = Dictionary(uniqueKeysWithValues: inSydney.map { ($0.id, $0) })
+        let scheduled = inSydney[1].alarms.map {
+            ScheduledAlarm(alarmID: UUID(), planned: $0, utcOffset: Self.sydney.timeZone.secondsFromGMT(for: $0.fireDate))
+        }
+        let checkIns = Fixture.solved(Fixture.checkIn(inSydney[0], at: solvedAt.addingTimeInterval(-2 * 60 * 60)))
+
+        let relocated = AlarmSync.relocated(mornings: AlarmSync.armed(stored, scheduled: scheduled, now: solvedAt),
+                                            scheduled: scheduled, checkIns: checkIns, live: Fixture.live(scheduled),
+                                            to: Self.losAngeles.timeZone, now: landed)
+        let mornings = AlarmSync.mornings(plan: Fixture.plan(), shifts: [:], stored: relocated.mornings, checkIns: checkIns,
+                                          limit: 2, now: landed, calendar: Self.losAngeles)
+        #expect(mornings.keys.sorted() == ["2026-12-22", "2026-12-23"])
+        let changes = AlarmSync.changes(mornings: mornings, checkIns: checkIns, scheduled: relocated.scheduled,
+                                        live: Fixture.live(scheduled), now: landed, calendar: Self.losAngeles)
+        #expect(changes.kept.isEmpty && changes.cancel.count == 7)
+        #expect(changes.add == mornings["2026-12-23"]?.alarms)
+        #expect(changes.add.first?.fireDate == Self.time(23, 7, 0, in: Self.losAngeles))
+    }
 }

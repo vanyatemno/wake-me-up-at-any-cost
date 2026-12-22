@@ -118,6 +118,28 @@ struct DueCheckTests {
         #expect(!continues(as: F.morning(23), at: F.time(22, 8, 0)))
     }
 
+    // MARK: - What a solved check answers for
+
+    /// 07:00 was ignored, and 08:00 was picked at 07:40.
+    @Test func aSolvedCheckAnswersForEarlierWindowsThatDay() {
+        let second = F.morning(22, plan: F.plan(hour: 8), armedAt: F.time(22, 7, 40))
+        let mornings = [second.id: second, "first": morning, "tomorrow": F.morning(23),
+                        "test": F.testRun(at: F.time(22, 7, 0))]
+        func answered(by solved: Morning, checkIns: [String: CheckIn] = [:], at now: Date) -> [Morning] {
+            DueCheck.answered(by: solved, in: mornings, checkIns: checkIns, now: now)
+        }
+        #expect(answered(by: second, at: F.time(22, 8, 2)) == [second, morning])
+        // The later window still has to ring.
+        #expect(answered(by: morning, at: F.time(22, 8, 2)) == [morning])
+        // At 08:31 the first is missed, and it can't be solved twice.
+        #expect(answered(by: second, at: F.time(22, 8, 31)) == [second])
+        let solved = F.solved(F.checkIn(morning, at: F.time(22, 7, 45)))
+        #expect(answered(by: second, checkIns: solved, at: F.time(22, 8, 2)) == [second])
+        // A test run says nothing about the morning.
+        let test = F.testRun(at: F.time(22, 8, 0))
+        #expect(answered(by: test, at: F.time(22, 8, 2)) == [test])
+    }
+
     // MARK: - Several due at once
 
     /// A window of 07:00 to 07:30 whose check was put off, and one from 08:00 set after it.

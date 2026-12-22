@@ -338,7 +338,10 @@ nonisolated struct CheckIn: Codable, Hashable, Identifiable {
     let at: Date
     let deadline: Date
     let isTest: Bool
-    /// The morning's time zone, in seconds from UTC. Optional, so older check-ins still load.
+    /// When the window began: its first alarm, or the check-in if that was earlier. Optional, so
+    /// older check-ins still load.
+    private var start: Date?
+    /// The morning's time zone, in seconds from UTC. Optional too.
     private var utcOffset: Int?
     /// True when the check was never solved. Optional too.
     private var missed: Bool?
@@ -349,6 +352,7 @@ nonisolated struct CheckIn: Codable, Hashable, Identifiable {
         at = date
         deadline = morning.deadline
         isTest = morning.isTest
+        start = min(morning.start, date)
         utcOffset = morning.utcOffset
     }
 
@@ -368,15 +372,17 @@ nonisolated struct CheckIn: Codable, Hashable, Identifiable {
     /// again later that day.
     var id: String { "\(morningID)|\(Int(deadline.timeIntervalSince1970))" }
 
-    /// Whether this check-in answers for `morning`: the same day, and a window that began by the
-    /// deadline that was met (or missed). One that begins later is a new alarm and must ring.
+    /// Whether this check-in answers for `morning`: the same day, and a window that overlaps the
+    /// one it was made in. One that begins after that one's deadline is a new alarm and must ring.
+    /// One that was over before it began needs a check-in of its own, or was missed.
     ///
-    /// Later on the clock, not in time: after a flight west the same 07:00 comes once more.
+    /// Before and after on the clock, not in time: after a flight west the same 07:00 comes once more.
     func covers(_ morning: Morning) -> Bool {
         guard morningID == morning.id else { return false }
-        var start = morning.start
-        if let utcOffset, let there = morning.utcOffset { start += TimeInterval(there - utcOffset) }
-        return start <= deadline
+        var delay: TimeInterval = 0
+        if let utcOffset, let there = morning.utcOffset { delay = TimeInterval(there - utcOffset) }
+        return morning.start.addingTimeInterval(delay) <= deadline
+            && (start ?? .distantPast) <= morning.deadline.addingTimeInterval(delay)
     }
 
     var wasOnTime: Bool { !wasMissed && at <= deadline }
@@ -400,9 +406,10 @@ nonisolated extension Dictionary where Key == String, Value == CheckIn {
         return filter { $0.value.at > cutoff }
     }
 
-    /// Real check-ins, newest first, with the missed mornings. Test runs don't count.
+    /// Real check-ins, newest first, with the missed mornings. Test runs don't count. One check can
+    /// answer for two windows of a day: the later one comes first.
     var history: [CheckIn] {
-        values.filter { !$0.isTest }.sorted { $0.at > $1.at }
+        values.filter { !$0.isTest }.sorted { ($0.at, $0.deadline) > ($1.at, $1.deadline) }
     }
 
     /// The most recent days in a row on which every check-in was before the deadline.

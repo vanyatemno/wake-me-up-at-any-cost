@@ -316,14 +316,18 @@ final class WakeModel {
     // MARK: - Wake-up check
 
     /// Called when the user solved the challenge: cancels the rest of that morning's alarms.
+    /// Returns the check-in for the window whose check it was.
     @discardableResult
     func completeCheckIn(for morning: Morning) -> CheckIn {
+        let now = Date.now
         // With the times it has now, in case it moved while the check was open.
-        let morning = DueCheck.current(morning, in: mornings, checkIns: checkIns, now: .now) ?? morning
-        let checkIn = CheckIn(morning, at: .now)
-        checkIns[checkIn.id] = checkIn
+        let morning = DueCheck.current(morning, in: mornings, checkIns: checkIns, now: now) ?? morning
+        let answered = DueCheck.answered(by: morning, in: mornings, checkIns: checkIns, now: now)
+        for checkIn in answered.map({ CheckIn($0, at: now) }) {
+            checkIns[checkIn.id] = checkIn
+        }
         // By window: the same day may already have a later one set, which must still ring.
-        let solved = scheduled.filter { morning.owns($0.planned) }
+        let solved = scheduled.filter { alarm in answered.contains { $0.owns(alarm.planned) } }
         for alarm in solved {
             try? AlarmManager.shared.stop(id: alarm.alarmID)
             try? AlarmManager.shared.cancel(id: alarm.alarmID)
@@ -331,7 +335,7 @@ final class WakeModel {
         scheduled.removeAll(where: solved.contains)
         // Passing one test ends testing: drop any other test runs so they don't ask again.
         if morning.isTest { discardTestRuns() }
-        checkIns = checkIns.recent(at: .now)
+        checkIns = checkIns.recent(at: now)
         save()
         // Up and checked in: that night's banner and notification go, the next night's take over.
         // Changes to the plan that waited for the check apply now.
@@ -340,7 +344,7 @@ final class WakeModel {
             await sleepBanner.endActivities(for: morning.id)
             await syncAlarms()
         }
-        return checkIn
+        return CheckIn(morning, at: now)
     }
 
     /// "I'm up" on a ringing alarm: stop it and show the check, even after a "Not now". The

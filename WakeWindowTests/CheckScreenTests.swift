@@ -15,10 +15,14 @@ struct CheckScreenTests {
     }
 
     private static func model(_ mornings: Morning...) throws -> WakeModel {
+        try model(stored: Dictionary(uniqueKeysWithValues: mornings.map { ($0.id, $0) }))
+    }
+
+    private static func model(stored mornings: [String: Morning]) throws -> WakeModel {
         let storage = try StorageTests.temporary()
         storage.save(Fixture.plan(), key: "plan")
         storage.save(BannerSettings(isEnabled: false), key: "banner")   // or it asks to allow notifications
-        storage.save(Dictionary(uniqueKeysWithValues: mornings.map { ($0.id, $0) }), key: "mornings")
+        storage.save(mornings, key: "mornings")
         return WakeModel(storage: storage)
     }
 
@@ -78,6 +82,23 @@ struct CheckScreenTests {
         model.activeChallenge = Self.morning("yesterday", startedMinutesAgo: 24 * 60)
         await model.syncAlarms()
         #expect(model.activeChallenge == nil)
+    }
+
+    /// The first window was ignored, a second one was picked for half an hour after it, and that
+    /// one's check is solved on time. The user is up, but late for the first.
+    @Test func solvingALaterWindowIsLateForTheFirst() throws {
+        let first = Self.morning("today", startedMinutesAgo: 62), second = Self.morning("today", startedMinutesAgo: 2)
+        let model = try Self.model(stored: ["today": second, "today|first": first])
+        model.imUpTapped()
+        #expect(model.activeChallenge == second)
+
+        let checkIn = model.completeCheckIn(for: second)
+        #expect(checkIn.deadline == second.deadline && checkIn.wasOnTime)
+        // One after the other, the day's last one first: that's the one the week shows.
+        #expect(model.history.map(\.deadline) == [second.deadline, first.deadline])
+        #expect(model.history.map(\.wasOnTime) == [true, false])
+        #expect(model.onTimeStreak == 0)
+        #expect(model.underwayMorning() == nil, "the first doesn't ask again")
     }
 
     /// Its alarms were moved ten minutes later while the check was open.

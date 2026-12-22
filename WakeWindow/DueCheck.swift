@@ -38,6 +38,17 @@ nonisolated enum DueCheck {
             && now <= open.deadline.addingTimeInterval(AlarmSync.lateCheckIn)
     }
 
+    /// The windows that solving the check for `morning` answers for: its own, and any earlier one of
+    /// that day still waiting for its check. The user is up now, if late for those, and isn't asked
+    /// again. A later window still has to ring.
+    static func answered(by morning: Morning, in mornings: [String: Morning],
+                         checkIns: [String: CheckIn], now: Date) -> [Morning] {
+        [morning] + mornings.values.filter {
+            $0.id == morning.id && $0.deadline < morning.start
+                && AlarmSync.isUnderway($0, checkIns: checkIns, now: now)
+        }
+    }
+
     /// The morning that still needs a check-in, if we're inside its window. When there are several,
     /// a real one goes before a test run, then the one that rang last: that's what's ringing now.
     static func morning(in mornings: [String: Morning], checkIns: [String: CheckIn], now: Date) -> Morning? {
