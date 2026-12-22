@@ -199,6 +199,21 @@ nonisolated struct Morning: Codable, Hashable, Identifiable {
     }
 }
 
+/// Where a test run is, for the Alarm tab's test card.
+nonisolated enum TestRunStatus: Equatable {
+    /// Scheduled: the first alarm rings at this time.
+    case waiting(firstAlarm: Date)
+    /// The alarms are ringing, until the last one at this time.
+    case ringing(lastAlarm: Date)
+
+    /// Nil when there's nothing to show: not a test, no alarms scheduled for it, already solved,
+    /// or past its last alarm.
+    init?(_ morning: Morning, hasAlarms: Bool, isCheckedIn: Bool, now: Date) {
+        guard morning.isTest, hasAlarms, !isCheckedIn, now < morning.deadline else { return nil }
+        self = now < morning.start ? .waiting(firstAlarm: morning.start) : .ringing(lastAlarm: morning.deadline)
+    }
+}
+
 /// One alarm the app wants AlarmKit to ring.
 nonisolated struct PlannedAlarm: Codable, Hashable {
     let morningID: String

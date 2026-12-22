@@ -197,6 +197,18 @@ final class WakeModel {
         await syncAlarms()
     }
 
+    /// The test run in progress, if any. There's at most one: starting a test replaces the last.
+    func testRunStatus(at now: Date = .now) -> TestRunStatus? {
+        for morning in mornings.values where morning.isTest {
+            let hasAlarms = scheduled.contains { $0.planned.morningID == morning.id }
+            if let status = TestRunStatus(morning, hasAlarms: hasAlarms,
+                                          isCheckedIn: checkIns[morning.id] != nil, now: now) {
+                return status
+            }
+        }
+        return nil
+    }
+
     // MARK: - Wake-up check
 
     /// Called when the user solved the challenge: cancels the rest of that morning's alarms.
