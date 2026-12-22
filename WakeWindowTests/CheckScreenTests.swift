@@ -17,6 +17,7 @@ struct CheckScreenTests {
     private static func model(_ mornings: Morning...) throws -> WakeModel {
         let storage = try StorageTests.temporary()
         storage.save(Fixture.plan(), key: "plan")
+        storage.save(BannerSettings(isEnabled: false), key: "banner")   // or it asks to allow notifications
         storage.save(Dictionary(uniqueKeysWithValues: mornings.map { ($0.id, $0) }), key: "mornings")
         return WakeModel(storage: storage)
     }
@@ -35,5 +36,18 @@ struct CheckScreenTests {
         let model = try Self.model(Self.morning("tomorrow", startedMinutesAgo: -600))
         model.imUpTapped()
         #expect(model.activeChallenge == nil)
+    }
+
+    /// After the last alarm nothing else would bring the check back.
+    @Test func notNowEndsWhenTheAppLeavesTheScreen() async throws {
+        let model = try Self.model(Self.morning("today", startedMinutesAgo: 40))
+        model.imUpTapped()
+        model.postponeChallenge()
+        await model.syncAlarms()
+        #expect(model.activeChallenge == nil)
+
+        model.appEnteredBackground()
+        await model.appBecameActive()
+        #expect(model.activeChallenge?.id == "today")
     }
 }

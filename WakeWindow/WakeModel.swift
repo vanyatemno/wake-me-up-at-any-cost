@@ -89,7 +89,11 @@ final class WakeModel {
     @ObservationIgnored private let storage: Storage
     /// False until the saved state has been read (see `loadIfNeeded`).
     @ObservationIgnored private(set) var isLoaded = false
+    /// The morning whose check was put off with "Not now", until its next alarm rings or the app
+    /// leaves the screen.
     @ObservationIgnored private var postponedMorningID: String?
+    /// The alarms that were ringing at the last update, to notice when another one starts.
+    @ObservationIgnored private var alertingIDs: Set<UUID> = []
     @ObservationIgnored private var syncDelay: Task<Void, Never>?
     /// An edit is waiting for its sync (see `scheduleSync`).
     @ObservationIgnored private(set) var isSyncWaiting = false
@@ -219,6 +223,9 @@ final class WakeModel {
     /// for a little more time: changing the alarm and locking the phone must not leave the old
     /// alarms, or only some of the new ones.
     func appEnteredBackground() {
+        // "Not now" is for this visit. Opening the app again asks again, also after the last alarm,
+        // when no later one would bring the check back.
+        postponedMorningID = nil
         droppedShifts = nil
         let extraTime = ExtraTime(for: "Finish the alarms")
         Task {
@@ -255,11 +262,13 @@ final class WakeModel {
         for id in AlarmSync.superseded(scheduled: scheduled, alerting: alertingIDs) {
             try? AlarmManager.shared.stop(id: id)
         }
-        if let ringing = scheduled.first(where: { alertingIDs.contains($0.alarmID) }) {
-            // An alarm is ringing right now: the wake-up check must not stay hidden.
-            if postponedMorningID == ringing.planned.morningID { postponedMorningID = nil }
+        // Only alarms that just started: "Not now" holds while one that rang before it goes on.
+        let started = alertingIDs.subtracting(self.alertingIDs)
+        self.alertingIDs = alertingIDs
+        for morningID in Set(scheduled.filter { started.contains($0.alarmID) }.map(\.planned.morningID)) {
+            // The wake-up check must not stay hidden.
+            if postponedMorningID == morningID { postponedMorningID = nil }
             // The night is over once its alarm rings: the sleep banner leaves the lock screen.
-            let morningID = ringing.planned.morningID
             Task { await sleepBanner.endActivities(for: morningID) }
         }
         updateChallenge()
@@ -329,7 +338,8 @@ final class WakeModel {
         updateChallenge()
     }
 
-    /// "Not now": hide the check. It comes back when the next alarm rings.
+    /// "Not now": hide the check. It comes back when the next alarm rings, or when the app is
+    /// opened again.
     func postponeChallenge() {
         postponedMorningID = activeChallenge?.id
         activeChallenge = nil
