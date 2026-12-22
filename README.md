@@ -23,7 +23,10 @@ Three targets: the app (`WakeWindow`), a widget extension (`WakeWindowWidgetsExt
 |---|---|
 | `WakeWindow/WakeWindowApp.swift` | App entry point. Resyncs the alarms every time the app comes to the foreground, refreshes the banner when it leaves, and runs the background refresh |
 | `WakeWindow/AppDelegate.swift` | Receives the below-minimum notification's buttons, even when iOS launches the app in the background for them |
-| `WakeWindow/Models.swift` | The plan (times, interval, days), mornings, one-day moves (`MorningMove`, `MorningShift`), check-ins, storage |
+| `WakeWindow/Models.swift` | The plan (times, interval, days), mornings, one-day moves (`MorningMove`, `MorningShift`), check-ins |
+| `WakeWindow/Storage.swift` | Saves the state as JSON files that can be read even before the first unlock after a restart |
+| `WakeWindow/AlarmSync.swift` | Pure logic: which mornings matter now, and which alarms a sync adds and cancels |
+| `WakeWindow/DueCheck.swift` | Pure logic: which morning needs the wake-up check |
 | `WakeWindow/WakeModel.swift` | Turns the plan into AlarmKit alarms, cancels them after a check-in, moves one morning, feeds the banner |
 | `WakeWindow/SleepBanner.swift` | The banner's controller: starts, updates and ends the Live Activity, schedules the notification and the background refresh, runs the 3-minute preview |
 | `WakeWindow/Design/DesignSystem.swift` | The iOS 15 look: colors and sizes (`Theme`), the page layout with its large title, cards, buttons, and the classic switch, segmented control and stepper |
@@ -41,7 +44,7 @@ Three targets: the app (`WakeWindow`), a widget extension (`WakeWindowWidgetsExt
 | `WakeWindow/HandCheck/FingerCounting.swift` | Pure geometry: counts raised fingers from a hand's 21 joints (`FingerCounter`), and turns a held count into an answer (`HoldTimer`) |
 | `WakeWindow/HandCheck/HandCamera.swift` | The front camera and Vision's hand-pose request, about 15 frames a second; the camera preview |
 | `WakeWindow/HandCheck/HandAnswerView.swift` | The fingers answer: preview, count ring, status line, keypad fallback |
-| `WakeWindowTests/` | Unit tests (Swift Testing) for the problems, the finger counting, the hold timer and the settings |
+| `WakeWindowTests/` | Unit tests (Swift Testing) for the sync, the wake-up check, saving, the problems, the finger counting, the hold timer and the settings |
 | `.github/workflows/ci.yml` | CI: builds the app and runs the unit tests on GitHub's macOS runners (see [Continuous integration](#continuous-integration)) |
 | `Shared/SleepGoal.swift` | Sleep goal (ideal and minimum hours) and one night's bedtimes and phases. Foundation only |
 | `Shared/SleepActivityAttributes.swift` | What the Live Activity shows: the night, the goal, the deadline, how far the morning was moved |
@@ -135,6 +138,7 @@ GitHub Actions (`.github/workflows/ci.yml`) builds the app and the widget extens
 - Each morning is a chain: `start, start + interval, …, deadline` (at most 15 alarms).
 - Solving the check calls `completeCheckIn`, which cancels that morning's remaining alarms and saves the check-in.
 - **The fingers check.** `HandCamera` runs the front camera and Vision's `VNDetectHumanHandPoseRequest` on about 15 frames a second, on the phone; frames are never stored. `FingerCounter` counts a long finger as raised when it's about straight (150° or more at the middle knuckle) and its tip is clearly farther from the wrist than that knuckle. The thumb counts when it's straight, points away from the little finger and is clear of the index finger. A finger Vision can't see clearly (a folded tip hidden behind the palm) counts as lowered, unless what Vision guesses for it looks raised: then the reading is unknown. Only distances and angles are used, so a turned or distant hand counts the same. `HoldTimer` turns a count of 1 to 5 held for a second into an answer, ignores a fist, and won't judge the same count twice until the hand changes. A wrong answer brings a new problem and a 3-second pause, so guessing is slower than solving. The problems are built backwards from an answer of 1 to 5: `47 − 43`, `36 ÷ 9`, `7 × 8 − 53`, `23 + 19 − 38`. When the check falls back to the keypad, the problems left become keypad problems, since the keypad has no pause and 1 to 5 could be guessed by tapping.
+- **Saved state.** `Storage` keeps each piece of the state in its own JSON file in Application Support, without file protection. iOS can start the app before the phone's first unlock after a restart; protected data would look missing then, and the app would replace the real alarms with defaults. State saved by older versions is copied over from `UserDefaults`.
 - The check's settings are saved under their own key (`wakeCheck`), like the sleep goal, so older plans still load.
 - The check opens automatically if you open the app from 30 minutes before your first alarm until 1 hour after your deadline. So if you wake up early, you can cancel the chain before it starts.
 - The sleep goal is saved under its own key, separate from the plan, so plans saved by older versions still load. Changing it never reschedules alarms. `WakeModel.tonight` turns the next morning that hasn't rung yet into a `SleepNight`: before **Go to bed by** you can wind down, until **Latest bedtime** you can still get your minimum, and after that you're below it.

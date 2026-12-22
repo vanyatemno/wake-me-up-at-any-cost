@@ -261,21 +261,6 @@ nonisolated struct WakeMetadata: AlarmMetadata {
     let morningID: String
 }
 
-// MARK: - Simple persistence
-
-nonisolated enum Storage {
-    static func load<T: Decodable>(_ type: T.Type, key: String) -> T? {
-        guard let data = UserDefaults.standard.data(forKey: key) else { return nil }
-        return try? JSONDecoder().decode(T.self, from: data)
-    }
-
-    static func save<T: Encodable>(_ value: T, key: String) {
-        if let data = try? JSONEncoder().encode(value) {
-            UserDefaults.standard.set(data, forKey: key)
-        }
-    }
-}
-
 nonisolated enum SharedKeys {
     /// Set by the "I'm up" button on the alarm so the app knows to show the wake-up check.
     static let imUpTappedAt = "imUpTappedAt"

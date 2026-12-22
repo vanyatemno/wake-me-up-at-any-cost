@@ -12,8 +12,8 @@ final class WakeModel {
 
     var plan: WakePlan {
         didSet {
-            guard plan != oldValue else { return }
-            Storage.save(plan, key: Keys.plan)
+            guard isLoaded, plan != oldValue else { return }
+            storage.save(plan, key: Keys.plan)
             scheduleSync()
         }
     }
@@ -23,8 +23,8 @@ final class WakeModel {
     /// It doesn't change any alarm, so it never triggers a resync, only a banner refresh.
     var sleepGoal: SleepGoal {
         didSet {
-            guard sleepGoal != oldValue else { return }
-            Storage.save(sleepGoal, key: Keys.sleepGoal)
+            guard isLoaded, sleepGoal != oldValue else { return }
+            storage.save(sleepGoal, key: Keys.sleepGoal)
             scheduleBannerRefresh()
         }
     }
@@ -32,8 +32,8 @@ final class WakeModel {
     /// The lock-screen sleep banner's settings. Own storage key, like the sleep goal.
     var banner: BannerSettings {
         didSet {
-            guard banner != oldValue else { return }
-            Storage.save(banner, key: Keys.banner)
+            guard isLoaded, banner != oldValue else { return }
+            storage.save(banner, key: Keys.banner)
             if banner.isEnabled, !oldValue.isEnabled {
                 Task { await sleepBanner.requestNotificationPermissionIfNeeded() }
             }
@@ -45,8 +45,8 @@ final class WakeModel {
     /// settings. It changes no alarm, so it never triggers a resync.
     var wakeCheck: WakeCheckSettings {
         didSet {
-            guard wakeCheck != oldValue else { return }
-            Storage.save(wakeCheck, key: Keys.wakeCheck)
+            guard isLoaded, wakeCheck != oldValue else { return }
+            storage.save(wakeCheck, key: Keys.wakeCheck)
         }
     }
 
@@ -73,6 +73,9 @@ final class WakeModel {
     /// How many mornings ahead to keep scheduled. They are topped up every time the app opens.
     private let morningsAhead = 3
 
+    @ObservationIgnored private let storage: Storage
+    /// False until the saved state has been read (see `loadIfNeeded`).
+    @ObservationIgnored private(set) var isLoaded = false
     @ObservationIgnored private var postponedMorningID: String?
     @ObservationIgnored private var syncTask: Task<Void, Never>?
     @ObservationIgnored private var bannerRefreshTask: Task<Void, Never>?
@@ -94,16 +97,19 @@ final class WakeModel {
         static let wakeCheck = "wakeCheck"
     }
 
-    init() {
-        plan = Storage.load(WakePlan.self, key: Keys.plan) ?? WakePlan()
-        sleepGoal = Storage.load(SleepGoal.self, key: Keys.sleepGoal) ?? SleepGoal()
-        banner = Storage.load(BannerSettings.self, key: Keys.banner) ?? BannerSettings()
-        wakeCheck = Storage.load(WakeCheckSettings.self, key: Keys.wakeCheck) ?? WakeCheckSettings()
-        shifts = Storage.load([String: Int].self, key: Keys.shifts) ?? [:]
-        mornings = Storage.load([String: Morning].self, key: Keys.mornings) ?? [:]
-        scheduled = Storage.load([ScheduledAlarm].self, key: Keys.scheduled) ?? []
-        checkIns = Storage.load([String: CheckIn].self, key: Keys.checkIns) ?? [:]
+    /// - Parameter storage: Where the state is saved. Tests use their own.
+    init(storage: Storage = .standard) {
+        self.storage = storage
+        plan = WakePlan()
+        sleepGoal = SleepGoal()
+        banner = BannerSettings()
+        wakeCheck = WakeCheckSettings()
+        shifts = [:]
+        mornings = [:]
+        scheduled = []
+        checkIns = [:]
         authorization = AlarmManager.shared.authorizationState
+        loadIfNeeded()
 
         updatesTask = Task { [weak self] in
             for await alarms in AlarmManager.shared.alarmUpdates {
@@ -112,9 +118,25 @@ final class WakeModel {
         }
     }
 
+    /// Reads the saved state, once it can be read. Until then the properties hold defaults that
+    /// aren't the user's, so nothing is saved, scheduled or shown on the lock screen from them.
+    private func loadIfNeeded() {
+        guard !isLoaded, storage.isReadable else { return }
+        plan = storage.load(WakePlan.self, key: Keys.plan) ?? WakePlan()
+        sleepGoal = storage.load(SleepGoal.self, key: Keys.sleepGoal) ?? SleepGoal()
+        banner = storage.load(BannerSettings.self, key: Keys.banner) ?? BannerSettings()
+        wakeCheck = storage.load(WakeCheckSettings.self, key: Keys.wakeCheck) ?? WakeCheckSettings()
+        shifts = storage.load([String: Int].self, key: Keys.shifts) ?? [:]
+        mornings = storage.load([String: Morning].self, key: Keys.mornings) ?? [:]
+        scheduled = storage.load([ScheduledAlarm].self, key: Keys.scheduled) ?? []
+        checkIns = storage.load([String: CheckIn].self, key: Keys.checkIns) ?? [:]
+        isLoaded = true
+    }
+
     // MARK: - App lifecycle
 
     func appBecameActive() async {
+        loadIfNeeded()
         authorization = AlarmManager.shared.authorizationState
         if authorization == .notDetermined {
             await requestAuthorization()
@@ -193,7 +215,7 @@ final class WakeModel {
         discardTestRuns()
         let morning = Morning.testRun()
         mornings[morning.id] = morning
-        Storage.save(mornings, key: Keys.mornings)
+        storage.save(mornings, key: Keys.mornings)
         await syncAlarms()
     }
 
@@ -321,12 +343,14 @@ final class WakeModel {
     /// A call made while a sync runs doesn't start a second one: it waits for one more pass,
     /// which sees its change. Then the banner follows the (possibly moved) alarms.
     func syncAlarms() async {
+        loadIfNeeded()
         await syncJob.run { await self.performSync() }
         updateChallenge()
         await refreshBanner()
     }
 
     private func performSync() async {
+        guard isLoaded else { return }
         authorization = AlarmManager.shared.authorizationState
         if authorization == .notDetermined {
             await requestAuthorization()
@@ -424,6 +448,7 @@ final class WakeModel {
     /// A button on the lock-screen banner or the below-minimum notification. Runs even when iOS
     /// launched the app in the background just for this.
     func handleBannerMove(_ move: BannerMove, morningID: String) async {
+        loadIfNeeded()
         if morningID == SleepBannerIDs.previewMorning {
             await sleepBanner.movePreview(move)
             return
@@ -490,7 +515,7 @@ final class WakeModel {
             }
             guard minutes != current else { return }
             shifts[morning.id] = minutes == 0 ? nil : minutes
-            Storage.save(shifts, key: Keys.shifts)
+            storage.save(shifts, key: Keys.shifts)
             // The notification still names the old alarm time.
             await sleepBanner.removeNotifications(for: morning.id)
             await syncAlarms()
@@ -523,7 +548,7 @@ final class WakeModel {
         }
         guard kept != shifts else { return }
         shifts = kept
-        Storage.save(shifts, key: Keys.shifts)
+        storage.save(shifts, key: Keys.shifts)
     }
 
     private func timeText(_ date: Date) -> String {
@@ -575,6 +600,7 @@ final class WakeModel {
     /// Brings the banner, its notification and the background refresh up to date, then sets an
     /// in-app timer for the next phase change.
     func refreshBanner() async {
+        guard isLoaded else { return }
         await bannerJob.run {
             let next = await self.sleepBanner.apply(self.bannerState, settings: self.banner,
                                                     canStart: UIApplication.shared.applicationState == .active)
@@ -600,8 +626,9 @@ final class WakeModel {
     }
 
     private func save() {
-        Storage.save(mornings, key: Keys.mornings)
-        Storage.save(scheduled, key: Keys.scheduled)
-        Storage.save(checkIns, key: Keys.checkIns)
+        guard isLoaded else { return }
+        storage.save(mornings, key: Keys.mornings)
+        storage.save(scheduled, key: Keys.scheduled)
+        storage.save(checkIns, key: Keys.checkIns)
     }
 }
