@@ -142,6 +142,53 @@ struct TimeZoneTests {
         #expect(relocated.mornings[morning.id]?.firstRing == Fixture.time(23, 5, 0))
     }
 
+    // MARK: - Alarms set for a fixed moment, in another time zone
+
+    private static func fixed(_ morning: Morning) -> [ScheduledAlarm] {
+        morning.alarms.map { ScheduledAlarm(alarmID: UUID(), planned: $0) }
+    }
+
+    /// Set in Kyiv more than 23 hours ahead, and the app wasn't opened in Dubai. The first alarm
+    /// rings at 07:00 Kyiv time, when it's 09:00 there.
+    @Test func aFixedAlarmThatRingsAfterAFlightEastAsksForItsCheck() {
+        let morning = Fixture.morning(23), dubai = Self.calendar(in: "Asia/Dubai")
+        let alarms = Self.fixed(morning), rings = Fixture.time(23, 7, 0, 20)
+        let relocated = Self.relocated(morning, scheduled: alarms, alerting: alarms[0], to: dubai.timeZone, now: rings)
+        #expect(relocated.mornings == Fixture.byID(morning))
+        #expect(DueCheck.morning(in: relocated.mornings, checkIns: [:], now: rings) == morning)
+        #expect(AlarmSync.missed(stored: relocated.mornings, checkIns: [:], now: rings).isEmpty)
+
+        let mornings = AlarmSync.mornings(plan: Fixture.plan(), shifts: [:], stored: relocated.mornings, checkIns: [:],
+                                          limit: 2, now: rings, calendar: dubai)
+        #expect(mornings[morning.id] == morning)
+        let changes = AlarmSync.changes(mornings: Fixture.byID(morning), checkIns: [:], scheduled: relocated.scheduled,
+                                        live: Fixture.live(alarms, alerting: alarms[0]), now: rings, calendar: dubai)
+        #expect(changes.kept == alarms && changes.cancel.isEmpty)
+    }
+
+    /// That sync replaces the alarms that are left by ones that follow the clock in Dubai, and in
+    /// the end none are left. The morning still rang at the old time.
+    @Test func thatMorningStaysWhereItIsUntilItsCheckIsSolved() {
+        let morning = Fixture.morning(23), dubai = Self.calendar(in: "Asia/Dubai")
+        let replaced = morning.alarms.dropFirst().map {
+            ScheduledAlarm(alarmID: UUID(), planned: $0, utcOffset: dubai.timeZone.secondsFromGMT(for: $0.fireDate))
+        }
+        for (alarms, now) in [(replaced, Fixture.time(23, 7, 1)), ([], Fixture.time(23, 7, 45))] {
+            let relocated = Self.relocated(morning, scheduled: alarms, to: dubai.timeZone, now: now)
+            #expect(relocated.mornings == Fixture.byID(morning))
+            #expect(relocated.scheduled == alarms)
+            #expect(DueCheck.morning(in: relocated.mornings, checkIns: [:], now: now) == morning)
+        }
+    }
+
+    /// The other way, 07:00 in Kyiv is 05:00 in London: too early. The morning moves to 07:00 there.
+    @Test func aFixedAlarmThatRingsAfterAFlightWestRingsAgainOnTime() {
+        let morning = Fixture.morning(23), alarms = Self.fixed(morning)
+        let relocated = Self.relocated(morning, scheduled: alarms, alerting: alarms[0], to: Self.london,
+                                       now: Fixture.time(23, 7, 0, 20))
+        #expect(relocated.mornings[morning.id]?.start == Fixture.time(23, 9, 0))
+    }
+
     // MARK: - Sydney to Los Angeles, 19 hours back: the same day twice
 
     private static func calendar(in timeZone: String) -> Calendar {

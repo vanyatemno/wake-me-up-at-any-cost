@@ -126,6 +126,10 @@ nonisolated enum AlarmSync {
     ///
     /// Flying east, the clock can jump over alarms: 07:00 in Kyiv is past in Dubai two hours early.
     /// `live` tells which ones never rang, and the morning counts as armed only after those.
+    ///
+    /// Alarms set for a fixed moment don't follow: 07:00 in Kyiv rings at 09:00 in Dubai. Their
+    /// morning stays with them, or it would be over before it rings. A sync before that replaces
+    /// both from the plan. Flying west the morning does move, since they ring too early there.
     static func relocated(mornings: [String: Morning], scheduled: [ScheduledAlarm], checkIns: [String: CheckIn],
                           live: [LiveAlarm], to timeZone: TimeZone,
                           now: Date) -> (mornings: [String: Morning], scheduled: [ScheduledAlarm]) {
@@ -142,6 +146,9 @@ nonisolated enum AlarmSync {
             guard let offset = morning.utcOffset, !checkIns.covers(morning) else { return morning }
             let delay = delay(of: morning.start, from: offset)
             guard delay.seconds != 0 else { return morning }
+            // Alarms set for a fixed moment ring at the old time, which is later than here.
+            let followsClock = scheduled.contains { $0.utcOffset == offset && morning.owns($0.planned) }
+            if delay.seconds < 0, morning.armedAt != nil, !followsClock { return morning }
             var moved = Morning(id: morning.id, start: morning.start.addingTimeInterval(delay.seconds),
                                 deadline: morning.deadline.addingTimeInterval(delay.seconds),
                                 fireDates: morning.fireDates.map { $0.addingTimeInterval(delay.seconds) },
