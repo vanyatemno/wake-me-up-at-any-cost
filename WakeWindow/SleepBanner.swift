@@ -58,6 +58,36 @@ nonisolated enum SleepBannerIDs {
     }
 }
 
+/// A planned night, as the banner and its notification need it.
+nonisolated struct BannerNight: Equatable {
+    let state: SleepActivityAttributes.ContentState
+    /// When that morning was moved, if it was.
+    let movedAt: Date?
+
+    /// The nights before the mornings that haven't begun to ring, soonest first.
+    static func upcoming(_ mornings: [String: Morning], checkIns: [String: CheckIn], shifts: [String: Int],
+                         movedAt: [String: Date], goal: SleepGoal, now: Date) -> [BannerNight] {
+        mornings.values
+            .filter { !$0.isTest && !checkIns.covers($0) && $0.start > now }
+            .sorted { $0.start < $1.start }
+            .map { morning in
+                BannerNight(state: .init(night: SleepNight(morningID: morning.id, wake: morning.start, goal: goal),
+                                         desiredMinutes: goal.desiredMinutes,
+                                         minimumMinutes: goal.minimumMinutes,
+                                         deadline: morning.deadline,
+                                         movedMinutes: shifts[morning.id] ?? 0),
+                            movedAt: movedAt[morning.id])
+            }
+    }
+
+    /// Whether the "under 6 h left" notification is due at the latest bedtime. Not when that's
+    /// within minutes of a move ("Sleep 6 h" puts it right about then): the user just acted on it.
+    func needsWarning(now: Date) -> Bool {
+        guard state.night.latestBedtime > now else { return false }
+        return movedAt.map { state.night.latestBedtime.timeIntervalSince($0) > 15 * 60 } ?? true
+    }
+}
+
 // MARK: - The banner
 
 /// Keeps the lock-screen sleep banner (a Live Activity), the below-minimum notification and the
@@ -92,24 +122,27 @@ final class SleepBanner {
 
     // MARK: Real nights
 
-    /// Brings the banner, the notification and the background refresh in line with `state`, the
-    /// upcoming night (nil when there is none). `canStart` tells whether the app is on screen:
-    /// iOS only lets a foreground app start a Live Activity. `movedAt` is when that morning was moved.
-    /// Returns when the banner next changes phase, for the in-app timer.
+    /// Brings the banner, the notifications and the background refresh in line with the planned
+    /// `nights`, soonest first. The banner shows the first one. Every night gets its notification,
+    /// since the app may not run again before the later ones.
+    /// - Parameter canStart: iOS lets the app start a Live Activity only on screen or from the
+    ///   button of an alarm.
+    /// - Parameter isOnScreen: Whether the user should hear about a banner that couldn't start. In
+    ///   the background iOS may refuse, and the next time the app opens it works.
+    /// - Returns: When the banner next changes phase, for the in-app timer.
     @discardableResult
-    func apply(_ state: SleepActivityAttributes.ContentState?, settings: BannerSettings,
-               movedAt: Date?, canStart: Bool) async -> Date? {
+    func apply(_ nights: [BannerNight], settings: BannerSettings, canStart: Bool, isOnScreen: Bool) async -> Date? {
         await refreshPermissions()
         // Read after the await: the round trip above can take a while.
         let now = Date.now
         let activities = Activity<SleepActivityAttributes>.activities.filter { !$0.attributes.isPreview }
 
         // 1. Nothing to count down to: clear everything.
-        guard settings.isEnabled, let state, now < state.night.wake else {
+        guard settings.isEnabled, let state = nights.first?.state, now < state.night.wake else {
             for activity in activities {
                 await activity.end(nil, dismissalPolicy: .immediate)
             }
-            await removePendingNotifications(keeping: nil)
+            await removePendingNotifications(keeping: [])
             submitBackgroundRefresh(at: nil)
             UserDefaults.standard.removeObject(forKey: Self.requestedKey)
             return nil
@@ -162,12 +195,12 @@ final class SleepBanner {
                 UserDefaults.standard.set(requestKey, forKey: Self.requestedKey)
                 lastError = nil
             } catch {
-                lastError = "Couldn't put the banner on the lock screen: \(error.localizedDescription)"
+                if isOnScreen { lastError = "Couldn't put the banner on the lock screen: \(error.localizedDescription)" }
             }
         }
 
-        // 5–6. The notification at the latest bedtime, and a background refresh at the next change.
-        await scheduleBelowMinimumNotification(for: state, movedAt: movedAt, now: now)
+        // 5–6. The notifications at the latest bedtimes, and a background refresh at the next change.
+        await scheduleBelowMinimumNotifications(for: nights, now: now)
         let next = night.nextBoundary(after: now)
         submitBackgroundRefresh(at: next)
         return next
@@ -370,22 +403,12 @@ final class SleepBanner {
             sound: .default)
     }
 
-    /// Whether the "under 6 h left" notification is due at `latestBedtime`. Not when that's within
-    /// minutes of a move ("Sleep 6 h" puts it right about then): the user just acted on it.
-    nonisolated static func shouldWarn(at latestBedtime: Date, movedAt: Date?, now: Date) -> Bool {
-        guard latestBedtime > now else { return false }
-        return movedAt.map { latestBedtime.timeIntervalSince($0) > 15 * 60 } ?? true
-    }
-
-    private func scheduleBelowMinimumNotification(for state: SleepActivityAttributes.ContentState,
-                                                  movedAt: Date?, now: Date) async {
-        let id = SleepBannerIDs.notification(for: state.night.morningID)
-        await removePendingNotifications(keeping: id)
-        guard Self.shouldWarn(at: state.night.latestBedtime, movedAt: movedAt, now: now) else {
-            await Self.removeNotifications([id], delivered: false)
-            return
+    private func scheduleBelowMinimumNotifications(for nights: [BannerNight], now: Date) async {
+        let due = nights.filter { $0.needsWarning(now: now) }.map(\.state)
+        await removePendingNotifications(keeping: Set(due.map { SleepBannerIDs.notification(for: $0.night.morningID) }))
+        for state in due {
+            await addNotification(for: state, isPreview: false)
         }
-        await addNotification(for: state, isPreview: false)
     }
 
     /// "Under 6 h of sleep left", at the latest bedtime, with the same two buttons as the banner.
@@ -408,12 +431,12 @@ final class SleepBanner {
         try? await center.add(request)
     }
 
-    /// Clears waiting below-minimum notifications for other nights. The demo's is left alone.
-    private func removePendingNotifications(keeping keep: String?) async {
+    /// Clears the other waiting below-minimum notifications. The demo's is left alone.
+    private func removePendingNotifications(keeping keep: Set<String>) async {
         let preview = SleepBannerIDs.notification(for: SleepBannerIDs.previewMorning)
         let stale = await center.pendingNotificationRequests()
             .map(\.identifier)
-            .filter { SleepBannerIDs.isBelowMinimumNotification($0) && $0 != keep && $0 != preview }
+            .filter { SleepBannerIDs.isBelowMinimumNotification($0) && !keep.contains($0) && $0 != preview }
         if !stale.isEmpty { await Self.removeNotifications(stale, delivered: false) }
     }
 

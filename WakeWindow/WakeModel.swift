@@ -99,6 +99,8 @@ final class WakeModel {
     @ObservationIgnored private var postponedMorningID: String?
     /// The alarms that were ringing at the last update, to notice when another one starts.
     @ObservationIgnored private var alertingIDs: Set<UUID> = []
+    /// An alarm's Stop button is being handled, during which iOS lets a new banner start.
+    @ObservationIgnored private var isStoppingAlarm = false
     /// The check on screen belongs to no morning, so it stays until it's closed.
     @ObservationIgnored private var isPreviewingChallenge = false
     @ObservationIgnored private var syncDelay: Task<Void, Never>?
@@ -351,6 +353,18 @@ final class WakeModel {
         updateChallenge(replacingSolved: true)
     }
 
+    /// The Stop button of a ringing alarm. The night is over: its banner goes, the alarms are topped
+    /// up, and the next night's banner is asked for, in case the app isn't opened before then.
+    func alarmStopped() async {
+        loadIfNeeded()
+        for morning in mornings.values where !morning.isTest && morning.start <= .now {
+            await sleepBanner.endActivities(for: morning.id)
+        }
+        isStoppingAlarm = true
+        await syncAlarms()
+        isStoppingAlarm = false
+    }
+
     /// "Not now": hide the check. It comes back when the next alarm rings, or when the app is
     /// opened again.
     func postponeChallenge() {
@@ -586,6 +600,7 @@ final class WakeModel {
 
         return .alarm(schedule: schedule,
                       attributes: attributes,
+                      stopIntent: AlarmStoppedIntent(),
                       secondaryIntent: ImUpIntent())
     }
 
@@ -745,16 +760,12 @@ final class WakeModel {
 
     // MARK: - Lock-screen banner
 
-    /// What the banner shows for the upcoming night, or nil when there's no alarm to sleep towards
-    /// (none planned, or alarms not allowed, whatever mornings are still stored).
-    var bannerState: SleepActivityAttributes.ContentState? {
-        guard authorization == .authorized, let morning = upcomingMorning else { return nil }
-        return SleepActivityAttributes.ContentState(
-            night: SleepNight(morningID: morning.id, wake: morning.start, goal: sleepGoal),
-            desiredMinutes: sleepGoal.desiredMinutes,
-            minimumMinutes: sleepGoal.minimumMinutes,
-            deadline: morning.deadline,
-            movedMinutes: shifts[morning.id] ?? 0)
+    /// The nights the banner and its notifications are for. None while alarms aren't allowed,
+    /// whatever mornings are still stored.
+    private var bannerNights: [BannerNight] {
+        guard authorization == .authorized else { return [] }
+        return BannerNight.upcoming(mornings, checkIns: checkIns, shifts: shifts, movedAt: movedAt,
+                                    goal: sleepGoal, now: .now)
     }
 
     /// Plain-language reasons the banner can't fully work, for the Sleep screen.
@@ -790,10 +801,9 @@ final class WakeModel {
     func refreshBanner() async {
         guard isLoaded else { return }
         await bannerJob.run {
-            let state = self.bannerState
-            let next = await self.sleepBanner.apply(state, settings: self.banner,
-                                                    movedAt: state.flatMap { self.movedAt[$0.night.morningID] },
-                                                    canStart: UIApplication.shared.applicationState == .active)
+            let isOnScreen = UIApplication.shared.applicationState == .active
+            let next = await self.sleepBanner.apply(self.bannerNights, settings: self.banner,
+                                                    canStart: isOnScreen || self.isStoppingAlarm, isOnScreen: isOnScreen)
             self.sleepBanner.refresh(at: next) { [weak self] in await self?.refreshBanner() }
         }
     }

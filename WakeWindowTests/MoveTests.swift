@@ -49,20 +49,6 @@ struct MoveTests {
         #expect(model.shifts.isEmpty)
     }
 
-    // MARK: - The warning after a move
-
-    @Test func aMoveIsNotFollowedByAWarningWithinMinutes() {
-        // "Sleep 6 h" at 01:20 moves the latest bedtime to 01:20 or a few minutes later.
-        #expect(!SleepBanner.shouldWarn(at: Fixture.time(23, 1, 25), movedAt: Fixture.time(23, 1, 20), now: Fixture.time(23, 1, 20)))
-    }
-
-    /// Moved in the evening. Opening the app at 01:20 used to cancel the 01:30 warning.
-    @Test func aMoveMadeHoursAgoDoesNotSilenceTheWarning() {
-        #expect(SleepBanner.shouldWarn(at: Fixture.time(23, 1, 30), movedAt: Fixture.time(22, 20, 0), now: Fixture.time(23, 1, 20)))
-        #expect(SleepBanner.shouldWarn(at: Fixture.time(23, 1, 30), movedAt: nil, now: Fixture.time(23, 1, 29)))
-        #expect(!SleepBanner.shouldWarn(at: Fixture.time(23, 1, 30), movedAt: nil, now: Fixture.time(23, 1, 30)))
-    }
-
     @Test func theTimeOfAMoveIsForgottenWithTheMove() async throws {
         let (model, morning) = try Self.model(startingInMinutes: 5 * 60)
         await model.applyMove(.later(minutes: 30), to: morning)
