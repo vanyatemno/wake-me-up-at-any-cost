@@ -19,6 +19,13 @@ nonisolated struct WakePlan: Codable, Equatable {
     static let intervalChoices = [2, 3, 5, 10, 15]
     static let maxAlarmsPerMorning = 15
 
+    /// The plan when none has been saved. A new install starts switched off, so allowing alarms
+    /// doesn't set any the user never chose. Before that rule, an untouched plan was on but never
+    /// saved: with other saved data around, it was in use and stays on.
+    static func unsaved(hasOtherData: Bool) -> WakePlan {
+        WakePlan(isEnabled: hasOtherData)
+    }
+
     var isWindowValid: Bool { Self.windowRange.contains(windowMinutes) }
 
     /// Minutes after the wake-up time at which the phone rings. The last one is always the deadline.

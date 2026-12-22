@@ -95,6 +95,7 @@ final class WakeModel {
         static let banner = "banner"
         static let shifts = "shifts"
         static let wakeCheck = "wakeCheck"
+        static let all = [plan, mornings, scheduled, checkIns, sleepGoal, banner, shifts, wakeCheck]
     }
 
     /// - Parameter storage: Where the state is saved. Tests use their own.
@@ -122,7 +123,12 @@ final class WakeModel {
     /// aren't the user's, so nothing is saved, scheduled or shown on the lock screen from them.
     private func loadIfNeeded() {
         guard !isLoaded, storage.isReadable else { return }
-        plan = storage.load(WakePlan.self, key: Keys.plan) ?? WakePlan()
+        if let saved = storage.load(WakePlan.self, key: Keys.plan) {
+            plan = saved
+        } else {
+            plan = .unsaved(hasOtherData: Keys.all.contains(where: storage.hasValue))
+            storage.save(plan, key: Keys.plan)
+        }
         sleepGoal = storage.load(SleepGoal.self, key: Keys.sleepGoal) ?? SleepGoal()
         banner = storage.load(BannerSettings.self, key: Keys.banner) ?? BannerSettings()
         wakeCheck = storage.load(WakeCheckSettings.self, key: Keys.wakeCheck) ?? WakeCheckSettings()

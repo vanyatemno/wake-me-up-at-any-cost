@@ -37,6 +37,11 @@ nonisolated struct Storage {
         return try? JSONDecoder().decode(T.self, from: data)
     }
 
+    /// Whether anything was saved under the key, by this version or an older one.
+    func hasValue(for key: String) -> Bool {
+        data(for: key) != nil
+    }
+
     func save<T: Encodable>(_ value: T, key: String) {
         guard let data = try? JSONEncoder().encode(value) else { return }
         write(data, key: key)

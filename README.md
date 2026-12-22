@@ -80,7 +80,7 @@ You don't need to add these, but they explain why things work:
 2. On the iPhone, open **Settings → Privacy & Security → Developer Mode** and turn it on. The phone restarts. The option only appears after the phone has been connected to Xcode once. If you don't see it, do step 3 first and come back.
 3. In Xcode's toolbar, pick your iPhone as the run destination and press **⌘R**.
 4. The first time, the phone may say the developer is untrusted. Go to **Settings → General → VPN & Device Management**, tap your Apple ID, and choose **Trust**. Then press ⌘R again.
-5. When the app asks for permission to schedule alarms, tap **Allow**. Then allow notifications: they bring the below-minimum alert. The first time a banner appears on the Lock Screen, iOS asks whether to allow Live Activities from Wake Window: tap **Allow**.
+5. When the app asks for permission to schedule alarms, tap **Allow**. Then allow notifications: they bring the below-minimum alert. The wake-up alarms start switched off: set your times on the **Alarm** tab, then turn them on. The first time a banner appears on the Lock Screen, iOS asks whether to allow Live Activities from Wake Window: tap **Allow**.
 
 After the first run, you can drop the cable: in **Window → Devices and Simulators**, tick **Connect via network**.
 
