@@ -19,6 +19,8 @@ struct WakeChallengeView: View {
     @State private var step = 0
     @State private var answer = ""
     @State private var mistakes = 0
+    /// The last answer was wrong. Cleared by the next right one.
+    @State private var showsMistake = false
     @State private var cooldownUntil: Date?
     @State private var result: CheckIn?
     @FocusState private var fieldFocused: Bool
@@ -153,7 +155,7 @@ struct WakeChallengeView: View {
 
     @ViewBuilder
     private var mistakeText: some View {
-        if mistakes > 0 {
+        if showsMistake {
             Text("Not quite. Try again")
                 .font(.footnote.bold())
         }
@@ -188,6 +190,7 @@ struct WakeChallengeView: View {
         problems = MathProblem.replacingUnsolved(problems, from: step)
         answer = ""
         cooldownUntil = nil
+        showsMistake = false
     }
 
     /// The keypad: a wrong answer counts only once it has as many digits as the right one.
@@ -214,6 +217,7 @@ struct WakeChallengeView: View {
 
     private func advance() {
         answer = ""
+        showsMistake = false
         if step + 1 < problems.count {
             step += 1
         } else {
@@ -225,6 +229,7 @@ struct WakeChallengeView: View {
     /// A wrong answer: the problem is replaced, so guessing through answers doesn't work.
     private func registerMistake() {
         mistakes += 1
+        showsMistake = true
         answer = ""
         problems[step] = Self.newProblem(for: input)
     }
