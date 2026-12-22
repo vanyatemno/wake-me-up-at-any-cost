@@ -14,6 +14,7 @@ final class WakeModel {
         didSet {
             guard isLoaded, plan != oldValue else { return }
             storage.save(plan, key: Keys.plan)
+            keepShifts(shiftsKept(from: oldValue))
             scheduleSync()
         }
     }
@@ -62,6 +63,9 @@ final class WakeModel {
     /// One-day moves: morning id → minutes later than planned (0…180). Kept on their own key,
     /// never inside `Morning` or `WakePlan`, and dropped once their morning is over.
     private(set) var shifts: [String: Int]
+
+    /// The moves the last change of the wake-up time dropped, and the plan they were made for.
+    @ObservationIgnored private var droppedShifts: (plan: WakePlan, shifts: [String: Int])?
 
     /// Explains a move that didn't go as asked: it hit a limit, or there was nothing to move.
     /// Nil after a move that went as asked.
@@ -185,6 +189,7 @@ final class WakeModel {
     /// Leaving the screen: post the latest banner content and ask for the next background refresh
     /// before iOS suspends the app.
     func appEnteredBackground() async {
+        droppedShifts = nil
         await refreshBanner()
     }
 
@@ -569,8 +574,22 @@ final class WakeModel {
             let today = Morning.key(for: now)
             kept = shifts.filter { $0.key >= today }
         }
+        keepShifts(kept)
+    }
+
+    /// The moves that are left after a change of plan. Another wake-up time drops them, but turning
+    /// the wheel away and back again, before leaving the app, changes nothing.
+    private func shiftsKept(from old: WakePlan) -> [String: Int] {
+        let kept = MorningShift.kept(shifts, from: old, to: plan)
+        if kept != shifts { droppedShifts = (old, shifts) }
+        guard kept.isEmpty, let droppedShifts else { return kept }
+        return MorningShift.kept(droppedShifts.shifts, from: droppedShifts.plan, to: plan)
+    }
+
+    private func keepShifts(_ kept: [String: Int]) {
         guard kept != shifts else { return }
         shifts = kept
+        lastMoveMessage = nil   // it may be about a move that's gone
         storage.save(shifts, key: Keys.shifts)
     }
 

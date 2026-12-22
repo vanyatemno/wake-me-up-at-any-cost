@@ -130,6 +130,12 @@ nonisolated enum MorningShift {
         case alreadyEnoughSleep
     }
 
+    /// The moves that survive a change of plan. A move is counted from the planned time, so picking
+    /// another time drops them all: "an hour later than 7:00" says nothing about 6:00.
+    static func kept(_ shifts: [String: Int], from old: WakePlan, to new: WakePlan) -> [String: Int] {
+        old.wakeHour == new.wakeHour && old.wakeMinute == new.wakeMinute ? shifts : [:]
+    }
+
     /// Stored values are trusted only within 0…3 h.
     static func sanitized(_ minutes: Int) -> Int {
         min(max(minutes, 0), maxMinutes)
