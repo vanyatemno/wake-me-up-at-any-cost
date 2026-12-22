@@ -197,10 +197,23 @@ nonisolated enum AlarmSync {
         }
     }
 
-    /// Alarms are no longer allowed for the app, which removes them. The mornings ahead have none
-    /// now, and nobody knows whether the ones that are over still rang, so there's no check to
-    /// solve or miss for them. One that's underway did ring.
-    static func disarmed(_ mornings: [String: Morning], checkIns: [String: CheckIn], now: Date) -> [String: Morning] {
+    /// Alarms are no longer allowed for the app, which removes them. What becomes of the mornings,
+    /// and the ones to record as missed: those that are over and are known to have rung. For the
+    /// others nobody knows whether the permission or the alarm went first.
+    static func withoutPermission(mornings: [String: Morning], scheduled: [ScheduledAlarm], checkIns: [String: CheckIn],
+                                  now: Date) -> (mornings: [String: Morning], missed: [CheckIn]) {
+        let keys = Set(scheduled.map(\.planned.key))
+        // A sync drops an alarm's record once it's gone from AlarmKit. The first sync without
+        // permission drops them all, and leaves only a morning that's underway armed.
+        let rang = mornings.filter { _, morning in
+            morning.alarms.first { $0.fireDate == morning.firstRing }.map { !keys.contains($0.key) } ?? false
+        }
+        return (disarmed(mornings, checkIns: checkIns, now: now), missed(stored: rang, checkIns: checkIns, now: now))
+    }
+
+    /// The mornings ahead have no alarms now, and there's no check to solve or miss for the ones
+    /// that are over. One that's underway did ring.
+    private static func disarmed(_ mornings: [String: Morning], checkIns: [String: CheckIn], now: Date) -> [String: Morning] {
         mornings.mapValues { morning in
             guard !isUnderway(morning, checkIns: checkIns, now: now) else { return morning }
             var morning = morning

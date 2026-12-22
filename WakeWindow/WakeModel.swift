@@ -502,8 +502,10 @@ final class WakeModel {
         }
         guard authorization == .authorized else {
             if authorization == .denied {
-                mornings = AlarmSync.disarmed(mornings, checkIns: checkIns, now: .now)
+                let left = AlarmSync.withoutPermission(mornings: mornings, scheduled: scheduled, checkIns: checkIns, now: .now)
+                mornings = left.mornings
                 scheduled = []
+                for checkIn in left.missed { checkIns[checkIn.id] = checkIn }
                 save()
             }
             return

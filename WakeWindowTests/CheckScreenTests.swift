@@ -1,3 +1,4 @@
+import AlarmKit
 import Foundation
 import Testing
 @testable import WakeWindow
@@ -108,5 +109,15 @@ struct CheckScreenTests {
         model.imUpTapped()
         let checkIn = model.completeCheckIn(for: Self.morning("today", startedMinutesAgo: 5))
         #expect(checkIn.deadline == moved.deadline)
+    }
+
+    /// It rang, the alarms were turned off in Settings, and the app is opened after its hour of late
+    /// check-in. The simulators the tests run on usually don't allow alarms.
+    @Test(.enabled(if: AlarmManager.shared.authorizationState == .denied))
+    func turningAlarmsOffDoesNotHideAMissedMorning() async throws {
+        let model = try Self.model(Self.morning("today", startedMinutesAgo: 100))
+        await model.syncAlarms()
+        #expect(model.history.map(\.wasMissed) == [true])
+        #expect(model.mornings["today"]?.armedAt == nil)
     }
 }

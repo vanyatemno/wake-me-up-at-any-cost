@@ -367,10 +367,36 @@ struct AlarmSyncTests {
         #expect(AlarmSync.missed(stored: Fixture.byID(Fixture.testRun(at: Fixture.time(22, 7, 0))), checkIns: [:], now: noon).isEmpty)
     }
 
-    /// The permission was taken away at 07:10, or a day before.
-    @Test func morningsWithoutPermissionCannotBeMissed() {
-        let mornings = Fixture.byID(Fixture.morning(21), Fixture.morning(22), Fixture.morning(23))
-        let disarmed = AlarmSync.disarmed(mornings, checkIns: [:], now: Fixture.time(22, 7, 10))
-        #expect(AlarmSync.missed(stored: disarmed, checkIns: [:], now: Fixture.time(24, 12, 0)).map(\.morningID) == ["2026-12-22"])
+    // MARK: - Alarms no longer allowed
+
+    /// The permission is taken away at 07:10, while the 22nd rings. It's still gone at 09:00.
+    @Test func aMorningThatRangBeforeThePermissionWentIsMissed() {
+        let yesterday = Fixture.morning(21), today = Fixture.morning(22), tomorrow = Fixture.morning(23)
+        let first = AlarmSync.withoutPermission(mornings: Fixture.byID(yesterday, today, tomorrow),
+                                                scheduled: Fixture.scheduled(yesterday, today, tomorrow),
+                                                checkIns: [:], now: Fixture.time(22, 7, 10))
+        #expect(first.missed.isEmpty)
+        #expect(first.mornings.values.filter { $0.armedAt != nil } == [today])
+
+        func later(checkIns: [String: CheckIn] = [:]) -> (mornings: [String: Morning], missed: [CheckIn]) {
+            AlarmSync.withoutPermission(mornings: first.mornings, scheduled: [], checkIns: checkIns, now: Fixture.time(22, 9, 0))
+        }
+        #expect(later().missed == [CheckIn.missed(today)])
+        #expect(later().mornings.values.allSatisfy { $0.armedAt == nil })
+        #expect(later(checkIns: Fixture.solved(Fixture.checkIn(today, at: Fixture.time(22, 8, 0)))).missed.isEmpty)
+        // Tomorrow never rang.
+        #expect(AlarmSync.missed(stored: later().mornings, checkIns: [:], now: Fixture.time(24, 12, 0)).isEmpty)
+    }
+
+    /// The app only finds out at 09:00. With every alarm on record, the permission may have been
+    /// gone since the night before. Without the first one's, a sync after 07:00 saw that it rang.
+    @Test func aMorningThatMayNotHaveRungIsNotMissed() {
+        let today = Fixture.morning(22), alarms = Fixture.scheduled(today)
+        func missed(_ scheduled: [ScheduledAlarm]) -> [CheckIn] {
+            AlarmSync.withoutPermission(mornings: Fixture.byID(today), scheduled: scheduled, checkIns: [:],
+                                        now: Fixture.time(22, 9, 0)).missed
+        }
+        #expect(missed(alarms).isEmpty)
+        #expect(missed(Array(alarms.dropFirst())) == [CheckIn.missed(today)])
     }
 }
