@@ -186,6 +186,13 @@ nonisolated struct Morning: Codable, Hashable, Identifiable {
     let fireDates: [Date]
     let isTest: Bool
 
+    /// Every alarm of the chain, first to last.
+    var alarms: [PlannedAlarm] {
+        fireDates.enumerated().map { index, date in
+            PlannedAlarm(morningID: id, fireDate: date, deadline: deadline, index: index, total: fireDates.count)
+        }
+    }
+
     static func key(for day: Date, calendar: Calendar = .current) -> String {
         let c = calendar.dateComponents([.year, .month, .day], from: day)
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)

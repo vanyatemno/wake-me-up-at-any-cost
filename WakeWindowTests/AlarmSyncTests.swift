@@ -1,0 +1,86 @@
+import Foundation
+import Testing
+@testable import WakeWindow
+
+struct AlarmSyncTests {
+    private typealias F = Fixture
+
+    // MARK: Which mornings matter
+
+    @Test func theNextMorningsComeFromThePlan() {
+        let mornings = AlarmSync.mornings(plan: F.plan(), shifts: [:], stored: [:], limit: 4,
+                                          now: F.time(22, 20, 0), calendar: F.calendar)
+        #expect(mornings.keys.sorted() == ["2026-12-23", "2026-12-24", "2026-12-25", "2026-12-26"])
+    }
+
+    @Test func aMorningStaysForAnHourAfterItsDeadline() {
+        func ids(at now: Date) -> [String] {
+            AlarmSync.mornings(plan: F.plan(), shifts: [:], stored: [:], limit: 1, now: now,
+                               calendar: F.calendar).keys.sorted()
+        }
+        #expect(ids(at: F.time(22, 8, 29)) == ["2026-12-22"])
+        #expect(ids(at: F.time(22, 8, 31)) == ["2026-12-23"])
+    }
+
+    @Test func aTestRunStaysNextToThePlan() {
+        let test = Morning.testRun(now: F.time(22, 20, 0))
+        let mornings = AlarmSync.mornings(plan: F.plan(), shifts: [:], stored: F.byID(test), limit: 1,
+                                          now: F.time(22, 20, 1), calendar: F.calendar)
+        #expect(mornings.count == 2)
+        #expect(mornings[test.id] == test)
+    }
+
+    // MARK: Which alarms change
+
+    @Test func missingAlarmsAreAddedSoonestFirst() {
+        let morning = F.morning(23)
+        let changes = AlarmSync.changes(mornings: F.byID(morning), checkIns: [:], scheduled: [], live: [],
+                                        now: F.time(22, 20, 0))
+        #expect(changes.add == morning.alarms)
+        #expect(changes.kept.isEmpty && changes.cancel.isEmpty)
+    }
+
+    @Test func alarmsThatStillFitAreLeftAlone() {
+        let morning = F.morning(23)
+        let alarms = F.scheduled(morning)
+        let changes = AlarmSync.changes(mornings: F.byID(morning), checkIns: [:], scheduled: alarms,
+                                        live: F.live(alarms), now: F.time(22, 20, 0))
+        #expect(changes == AlarmSync.Changes(kept: alarms, cancel: [], add: []))
+    }
+
+    @Test func alarmsThatNoLongerFitAreReplaced() {
+        let old = F.scheduled(F.morning(23))
+        let new = F.morning(23, plan: F.plan(hour: 6))
+        let changes = AlarmSync.changes(mornings: F.byID(new), checkIns: [:], scheduled: old,
+                                        live: F.live(old), now: F.time(22, 20, 0))
+        #expect(Set(changes.cancel) == Set(old.map(\.alarmID)))
+        #expect(changes.add == new.alarms)
+    }
+
+    @Test func theRingingAlarmIsNeverCancelled() {
+        let alarms = F.scheduled(F.morning(22))
+        // The plan is gone, but 07:00 is ringing.
+        let changes = AlarmSync.changes(mornings: [:], checkIns: [:], scheduled: alarms,
+                                        live: F.live(alarms, alerting: alarms[0]), now: F.time(22, 7, 0, 20))
+        #expect(changes.kept == [alarms[0]])
+        #expect(!changes.cancel.contains(alarms[0].alarmID))
+        #expect(changes.cancel.count == 6)
+    }
+
+    @Test func unknownAlarmsAreCancelled() {
+        let leftover = AlarmSync.LiveAlarm(id: UUID(), isAlerting: false)
+        let changes = AlarmSync.changes(mornings: [:], checkIns: [:], scheduled: [], live: [leftover],
+                                        now: F.time(22, 20, 0))
+        #expect(changes.cancel == [leftover.id])
+    }
+
+    @Test func aSolvedMorningNeedsNoAlarms() {
+        let morning = F.morning(22)
+        let alarms = F.scheduled(morning)
+        let changes = AlarmSync.changes(mornings: F.byID(morning),
+                                        checkIns: [morning.id: F.checkIn(morning, at: F.time(22, 7, 2))],
+                                        scheduled: alarms, live: F.live(alarms), now: F.time(22, 7, 2))
+        #expect(changes.add.isEmpty && changes.kept.isEmpty)
+        #expect(changes.cancel.count == alarms.count)
+    }
+}

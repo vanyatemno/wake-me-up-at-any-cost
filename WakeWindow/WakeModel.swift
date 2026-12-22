@@ -259,23 +259,9 @@ final class WakeModel {
         save()
     }
 
-    /// The morning that still needs a check-in, if we're inside its window.
-    /// Opens from 30 minutes before the first alarm (early risers can cancel the chain)
-    /// until 1 hour after the deadline.
-    private func morningNeedingCheckIn(now: Date = .now) -> Morning? {
-        mornings.values
-            .filter { morning in
-                let opensAt = morning.isTest ? morning.start : morning.start.addingTimeInterval(-30 * 60)
-                return checkIns[morning.id] == nil
-                    && now >= opensAt
-                    && now <= morning.deadline.addingTimeInterval(60 * 60)
-            }
-            .min { $0.start < $1.start }
-    }
-
     private func updateChallenge() {
         guard activeChallenge == nil,
-              let morning = morningNeedingCheckIn(),
+              let morning = DueCheck.morning(in: mornings, checkIns: checkIns, now: .now),
               morning.id != postponedMorningID
         else { return }
         activeChallenge = morning
@@ -349,54 +335,23 @@ final class WakeModel {
         let now = Date.now
         lastError = nil
 
-        // 1. Which mornings matter: the next few from the plan (plus one that ended
-        //    less than an hour ago, so a late check-in still counts) and any test run.
-        //    One-day moves are applied here, so a moved morning's alarms differ and get rescheduled.
-        var relevant: [String: Morning] = [:]
-        for morning in plan.mornings(endingAfter: now.addingTimeInterval(-60 * 60), limit: morningsAhead + 1,
-                                     shifts: shifts) {
-            relevant[morning.id] = morning
-        }
-        pruneShifts(relevantIDs: Set(relevant.keys), now: now)
-        for morning in mornings.values where morning.isTest && morning.deadline.addingTimeInterval(60 * 60) > now {
-            relevant[morning.id] = morning
-        }
-        mornings = relevant
+        // 1. Which mornings matter now, and what AlarmKit should ring for them.
+        mornings = AlarmSync.mornings(plan: plan, shifts: shifts, stored: mornings, limit: morningsAhead + 1, now: now)
+        pruneShifts(relevantIDs: Set(mornings.values.filter { !$0.isTest }.map(\.id)), now: now)
 
-        // 2. Every alarm that should ring in the future.
-        var desired: [String: PlannedAlarm] = [:]
-        for morning in mornings.values where checkIns[morning.id] == nil {
-            for (index, date) in morning.fireDates.enumerated() where date > now.addingTimeInterval(5) {
-                let planned = PlannedAlarm(morningID: morning.id, fireDate: date, deadline: morning.deadline,
-                                           index: index, total: morning.fireDates.count)
-                desired[planned.key] = planned
-            }
-        }
-
-        // 3. Compare with what AlarmKit actually has.
+        // 2. Compare with what it actually has.
         guard let live = try? AlarmManager.shared.alarms else {
             lastError = "Couldn't read the scheduled alarms. Try reopening the app."
             return
         }
-        let liveIDs = Set(live.map(\.id))
-        let alertingIDs = Set(live.filter { $0.state == .alerting }.map(\.id))
-        scheduled.removeAll { !liveIDs.contains($0.alarmID) }   // already rang or was stopped
+        let changes = AlarmSync.changes(mornings: mornings, checkIns: checkIns, scheduled: scheduled,
+                                        live: live.map { AlarmSync.LiveAlarm(id: $0.id, isAlerting: $0.state == .alerting) },
+                                        now: now)
 
-        // Cancel alarms that no longer match the plan (but never the one ringing right now).
-        for alarm in scheduled where desired[alarm.planned.key] == nil && !alertingIDs.contains(alarm.alarmID) {
-            try? AlarmManager.shared.cancel(id: alarm.alarmID)
-        }
-        scheduled.removeAll { desired[$0.planned.key] == nil && !alertingIDs.contains($0.alarmID) }
-
-        // Cancel leftovers this app doesn't know about (for example after reinstalling).
-        let known = Set(scheduled.map(\.alarmID))
-        for alarm in live where !known.contains(alarm.id) && alarm.state != .alerting {
-            try? AlarmManager.shared.cancel(id: alarm.id)
-        }
-
-        // 4. Schedule whatever is missing, soonest first.
-        let existingKeys = Set(scheduled.map(\.planned.key))
-        for planned in desired.values.sorted(by: { $0.fireDate < $1.fireDate }) where !existingKeys.contains(planned.key) {
+        // 3. Cancel what no longer matches the plan, then schedule whatever is missing.
+        for id in changes.cancel { try? AlarmManager.shared.cancel(id: id) }
+        scheduled = changes.kept
+        for planned in changes.add {
             let id = UUID()
             do {
                 _ = try await AlarmManager.shared.schedule(id: id, configuration: configuration(for: planned))
