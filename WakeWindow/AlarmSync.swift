@@ -52,7 +52,7 @@ nonisolated enum AlarmSync {
     /// check stops its alarms, not switching them off or picking another time in bed.
     ///
     /// The result is keyed by morning id, the day. A morning that's underway next to a later window
-    /// on the same day has a key of its own.
+    /// on the same day has a key of its own, with its deadline: there can be several.
     static func mornings(plan: WakePlan, shifts: [String: Int], stored: [String: Morning],
                          checkIns: [String: CheckIn], limit: Int,
                          now: Date, calendar: Calendar = .current) -> [String: Morning] {
@@ -65,10 +65,13 @@ nonisolated enum AlarmSync {
             }
             relevant[morning.id] = morning
         }
-        for morning in stored.values where isUnderway(morning, checkIns: checkIns, now: now) {
+        // The latest first, so that each finds the later window that's there before it.
+        let underway = stored.values.filter { isUnderway($0, checkIns: checkIns, now: now) }
+            .sorted { $0.start > $1.start }
+        for morning in underway {
             if let next = relevant[morning.id], next.start > morning.deadline {
-                // The plan now has a later window for the same day. Both ring.
-                relevant[morning.id + "|underway"] = morning
+                // There's a later window on the same day. Both ring.
+                relevant["\(morning.id)|\(Int(morning.deadline.timeIntervalSince1970))"] = morning
             } else {
                 relevant[morning.id] = morning
             }

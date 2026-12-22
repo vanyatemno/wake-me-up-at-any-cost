@@ -219,6 +219,25 @@ struct AlarmSyncTests {
         #expect(after.kept.map(\.planned) == later.alarms)
     }
 
+    /// 07:00 was ignored, 08:00 was picked at 07:40 and rings by now, and at 08:07 the plan changes
+    /// again. Whatever it becomes, both windows ring until their check is solved.
+    @Test func everyWindowUnderwayOnADayStays() {
+        let first = F.morning(22), second = F.morning(22, plan: F.plan(hour: 8), armedAt: F.time(22, 7, 40))
+        var off = F.plan(hour: 8)
+        off.isEnabled = false
+        // Under several keys, since the order of a dictionary is random.
+        for key in 0..<20 {
+            func starts(_ plan: WakePlan) -> [Date] {
+                AlarmSync.mornings(plan: plan, shifts: [:], stored: ["first \(key)": first, "second \(key)": second],
+                                   checkIns: [:], limit: 1, now: F.time(22, 8, 7), calendar: F.calendar)
+                    .values.filter { $0.id == first.id }.map(\.start).sorted()
+            }
+            #expect(starts(F.plan(hour: 9)) == [first.start, second.start, F.time(22, 9, 0)])
+            #expect(starts(F.plan(hour: 8)) == [first.start, second.start])
+            #expect(starts(off) == [first.start, second.start])
+        }
+    }
+
     @Test func aMorningThatHasNotRungIsNotUnderway() {
         let onLate = F.morning(22, armedAt: F.time(22, 7, 12))   // first ring at 07:15
         #expect(!AlarmSync.isUnderway(onLate, checkIns: [:], now: F.time(22, 7, 13)))
