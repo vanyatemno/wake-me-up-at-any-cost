@@ -34,4 +34,13 @@ struct SummaryTests {
         #expect(model.tonight(at: Fixture.time(23, 7, 0))?.wake == Fixture.time(24, 7, 0))
         #expect(model.tonight(at: Fixture.time(24, 7, 0)) == nil)
     }
+
+    /// Friday evening with the next alarm on Monday: 49 hours to bedtime is Sunday's business.
+    @Test func aBedtimeMoreThanADayOffIsDaysAway() {
+        let monday = SleepNight(morningID: "2026-12-28", wake: Fixture.time(28, 7, 0), goal: SleepGoal())
+        #expect(monday.isDaysAway(at: Fixture.time(25, 22, 0)))
+        #expect(monday.isDaysAway(at: Fixture.time(26, 22, 59)))
+        #expect(!monday.isDaysAway(at: Fixture.time(26, 23, 0)))
+        #expect(!monday.isDaysAway(at: Fixture.time(27, 23, 30)))
+    }
 }

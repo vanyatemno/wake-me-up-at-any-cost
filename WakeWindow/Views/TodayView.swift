@@ -276,7 +276,13 @@ private struct NightStatus: View {
                 Text(title)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(tint)
-                if let target {
+                if isDaysAway {
+                    Text("\(night.desiredBedtime.relativeDayText) \(night.desiredBedtime.timeText)")
+                        .font(Theme.number(size: 28))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                } else if let target {
                     Text(timerInterval: now...max(target, now), countsDown: true)
                         .font(Theme.number(size: 34))
                         .monospacedDigit()
@@ -294,6 +300,8 @@ private struct NightStatus: View {
         .accessibilityElement(children: .combine)
     }
 
+    private var isDaysAway: Bool { night.isDaysAway(at: now) }
+
     private var symbol: String {
         switch phase {
         case .windDown: "moon.stars.fill"
@@ -308,7 +316,8 @@ private struct NightStatus: View {
     }
 
     private var title: String {
-        switch phase {
+        if isDaysAway { return "Next bedtime" }
+        return switch phase {
         case .windDown: "Bedtime in"
         case .sleepNow, .belowMinimum: "Wake-up in"
         case .over: "Good morning"
@@ -326,6 +335,9 @@ private struct NightStatus: View {
 
     private var caption: String {
         let minimum = SleepGoal.text(minutes: goal.minimumMinutes)
+        if isDaysAway {
+            return "For \(SleepGoal.text(minutes: goal.desiredMinutes)) of sleep before \(night.wake.possessiveDayText) alarm"
+        }
         switch phase {
         case .windDown: return "Asleep by \(night.desiredBedtime.timeText) for your \(SleepGoal.text(minutes: goal.desiredMinutes))"
         case .sleepNow: return "Asleep by \(night.latestBedtime.timeText) still gives you \(minimum)"
