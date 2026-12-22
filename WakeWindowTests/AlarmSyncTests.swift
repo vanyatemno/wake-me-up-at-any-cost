@@ -8,14 +8,14 @@ struct AlarmSyncTests {
     // MARK: Which mornings matter
 
     @Test func theNextMorningsComeFromThePlan() {
-        let mornings = AlarmSync.mornings(plan: F.plan(), shifts: [:], stored: [:], limit: 4,
+        let mornings = AlarmSync.mornings(plan: F.plan(), shifts: [:], stored: [:], checkIns: [:], limit: 4,
                                           now: F.time(22, 20, 0), calendar: F.calendar)
         #expect(mornings.keys.sorted() == ["2026-12-23", "2026-12-24", "2026-12-25", "2026-12-26"])
     }
 
     @Test func aMorningStaysForAnHourAfterItsDeadline() {
         func ids(at now: Date) -> [String] {
-            AlarmSync.mornings(plan: F.plan(), shifts: [:], stored: [:], limit: 1, now: now,
+            AlarmSync.mornings(plan: F.plan(), shifts: [:], stored: [:], checkIns: [:], limit: 1, now: now,
                                calendar: F.calendar).keys.sorted()
         }
         #expect(ids(at: F.time(22, 8, 29)) == ["2026-12-22"])
@@ -24,7 +24,7 @@ struct AlarmSyncTests {
 
     @Test func aTestRunStaysNextToThePlan() {
         let test = Morning.testRun(now: F.time(22, 20, 0))
-        let mornings = AlarmSync.mornings(plan: F.plan(), shifts: [:], stored: F.byID(test), limit: 1,
+        let mornings = AlarmSync.mornings(plan: F.plan(), shifts: [:], stored: F.byID(test), checkIns: [:], limit: 1,
                                           now: F.time(22, 20, 1), calendar: F.calendar)
         #expect(mornings.count == 2)
         #expect(mornings[test.id] == test)
@@ -126,7 +126,7 @@ struct AlarmSyncTests {
 
     @Test func newTimesDisarmAMorning() {
         func armedAt(_ plan: WakePlan) -> Date? {
-            AlarmSync.mornings(plan: plan, shifts: [:], stored: F.byID(F.morning(23)), limit: 1,
+            AlarmSync.mornings(plan: plan, shifts: [:], stored: F.byID(F.morning(23)), checkIns: [:], limit: 1,
                                now: F.time(22, 21, 0), calendar: F.calendar)["2026-12-23"]?.armedAt
         }
         #expect(armedAt(F.plan()) == F.time(22, 20, 0))
@@ -152,5 +152,75 @@ struct AlarmSyncTests {
                                                    scheduled: F.scheduled(yesterday, today), now: now)
         #expect(DueCheck.morning(in: mornings, checkIns: [:], now: now)?.id == today.id)
         #expect(mornings[tomorrow.id] == tomorrow, "it has no alarms")
+    }
+
+    // MARK: A morning underway
+
+    /// What becomes of Tuesday's 07:00 to 07:30 morning once the plan is `plan`.
+    private func tuesday(_ plan: WakePlan, checkIns: [String: CheckIn] = [:], at now: Date) -> Morning? {
+        AlarmSync.mornings(plan: plan, shifts: [:], stored: F.byID(F.morning(22)), checkIns: checkIns, limit: 4,
+                           now: now, calendar: F.calendar)["2026-12-22"]
+    }
+
+    private var plansThatWouldStopIt: [WakePlan] {
+        var off = F.plan(), otherDays = F.plan()
+        off.isEnabled = false
+        otherDays.weekdays = [2, 4]
+        return [off, otherDays, F.plan(hour: 6), F.plan(window: 15)]
+    }
+
+    @Test func changingThePlanDoesNotStopRingingAlarms() {
+        for plan in plansThatWouldStopIt {
+            #expect(tuesday(plan, at: F.time(22, 7, 12)) == F.morning(22))
+        }
+    }
+
+    @Test func thePlanAppliesBeforeTheFirstRingAndAfterTheCheck() {
+        for now in [F.time(22, 6, 59), F.time(22, 7, 12)] {
+            let solved = now < F.time(22, 7, 0) ? [:] : F.solved(F.checkIn(F.morning(22), at: now))
+            #expect(tuesday(plansThatWouldStopIt[0], checkIns: solved, at: now) == nil)
+            #expect(tuesday(F.plan(hour: 10), checkIns: solved, at: now)?.start == F.time(22, 10, 0))
+        }
+    }
+
+    @Test func aLateCheckInKeepsItsDeadline() {
+        #expect(tuesday(F.plan(hour: 6), at: F.time(22, 8, 0)) == F.morning(22))
+        #expect(tuesday(F.plan(hour: 6), at: F.time(22, 8, 31)) == nil)
+    }
+
+    /// Picked at 07:10, and the app may not run again before 09:00. So the new window is set right
+    /// away, next to the one that's ringing.
+    @Test func aLaterWindowOnTheSameDayIsSetAtOnce() {
+        let ringing = F.morning(22), later = F.morning(22, plan: F.plan(hour: 9))
+        var mornings = F.byID(ringing)
+        for now in [F.time(22, 7, 10), F.time(22, 7, 45)] {
+            mornings = AlarmSync.mornings(plan: F.plan(hour: 9), shifts: [:], stored: mornings, checkIns: [:],
+                                          limit: 1, now: now, calendar: F.calendar)
+            #expect(mornings.count == 2)
+            #expect(tuesday(F.plan(hour: 9), at: now)?.start == later.start)
+            #expect(DueCheck.morning(in: mornings, checkIns: [:], now: now) == ringing)
+        }
+
+        // What's left of the first window at 07:10.
+        var scheduled = F.scheduled(ringing).filter { $0.planned.fireDate >= F.time(22, 7, 10) }
+        mornings = AlarmSync.armed(mornings, scheduled: scheduled, now: F.time(22, 7, 10))
+        #expect(mornings[later.id]?.armedAt == nil, "only the first window has alarms")
+        let changes = AlarmSync.changes(mornings: mornings, checkIns: [:], scheduled: scheduled,
+                                        live: F.live(scheduled), now: F.time(22, 7, 10))
+        #expect(changes.kept == scheduled && changes.cancel.isEmpty)
+        #expect(changes.add == later.alarms)
+
+        // Solving the check stops the first window only.
+        scheduled += F.scheduled(later)
+        let solved = F.solved(F.checkIn(ringing, at: F.time(22, 7, 12)))
+        let after = AlarmSync.changes(mornings: mornings, checkIns: solved, scheduled: scheduled,
+                                      live: F.live(scheduled), now: F.time(22, 7, 12))
+        #expect(after.kept.map(\.planned) == later.alarms)
+    }
+
+    @Test func aMorningThatHasNotRungIsNotUnderway() {
+        let onLate = F.morning(22, armedAt: F.time(22, 7, 12))   // first ring at 07:15
+        #expect(!AlarmSync.isUnderway(onLate, checkIns: [:], now: F.time(22, 7, 13)))
+        #expect(AlarmSync.isUnderway(onLate, checkIns: [:], now: F.time(22, 7, 15)))
     }
 }

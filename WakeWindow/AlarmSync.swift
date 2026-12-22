@@ -28,10 +28,23 @@ nonisolated enum AlarmSync {
     /// An alarm still set this long after its time is about to ring, not outdated.
     static let ringingSlack: TimeInterval = 60
 
+    /// A real morning whose alarms have begun to ring and that still waits for its check.
+    static func isUnderway(_ morning: Morning, checkIns: [String: CheckIn], now: Date) -> Bool {
+        guard !morning.isTest, let firstRing = morning.firstRing, !checkIns.covers(morning) else { return false }
+        return now >= firstRing && now <= morning.deadline.addingTimeInterval(lateCheckIn)
+    }
+
     /// The mornings that matter: the next `limit` from the plan (one of them may have ended less
     /// than an hour ago, so a late check-in still counts) and any test run. One-day moves are
     /// applied here, so a moved morning's alarms differ and get rescheduled.
-    static func mornings(plan: WakePlan, shifts: [String: Int], stored: [String: Morning], limit: Int,
+    ///
+    /// A morning that's underway keeps its own times, whatever the plan says by now: only the
+    /// check stops its alarms, not switching them off or picking another time in bed.
+    ///
+    /// The result is keyed by morning id, the day. A morning that's underway next to a later window
+    /// on the same day has a key of its own.
+    static func mornings(plan: WakePlan, shifts: [String: Int], stored: [String: Morning],
+                         checkIns: [String: CheckIn], limit: Int,
                          now: Date, calendar: Calendar = .current) -> [String: Morning] {
         var relevant: [String: Morning] = [:]
         for morning in plan.mornings(endingAfter: now.addingTimeInterval(-lateCheckIn), limit: limit,
@@ -42,6 +55,14 @@ nonisolated enum AlarmSync {
             }
             relevant[morning.id] = morning
         }
+        for morning in stored.values where isUnderway(morning, checkIns: checkIns, now: now) {
+            if let next = relevant[morning.id], next.start > morning.deadline {
+                // The plan now has a later window for the same day. Both ring.
+                relevant[morning.id + "|underway"] = morning
+            } else {
+                relevant[morning.id] = morning
+            }
+        }
         for morning in stored.values where morning.isTest && morning.deadline.addingTimeInterval(lateCheckIn) > now {
             relevant[morning.id] = morning
         }
@@ -50,9 +71,8 @@ nonisolated enum AlarmSync {
 
     /// Marks the mornings that have alarms set as armed, from `now` unless they already were.
     static func armed(_ mornings: [String: Morning], scheduled: [ScheduledAlarm], now: Date) -> [String: Morning] {
-        let set = Set(scheduled.map(\.planned.morningID))
-        return mornings.mapValues { morning in
-            guard morning.armedAt == nil, set.contains(morning.id) else { return morning }
+        mornings.mapValues { morning in
+            guard morning.armedAt == nil, scheduled.contains(where: { morning.owns($0.planned) }) else { return morning }
             var morning = morning
             morning.armedAt = now
             return morning

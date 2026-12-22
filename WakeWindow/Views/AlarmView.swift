@@ -12,6 +12,7 @@ struct AlarmView: View {
         @Bindable var model = model
 
         TabPage(title: "Alarm") {
+            UnderwayCard()
             Card {
                 Toggle(isOn: $model.plan.isEnabled) {
                     VStack(alignment: .leading, spacing: 2) {

@@ -211,6 +211,11 @@ nonisolated struct Morning: Codable, Hashable, Identifiable {
         }
     }
 
+    /// By window, not only by day: one day can have two.
+    func owns(_ alarm: PlannedAlarm) -> Bool {
+        alarm.morningID == id && alarm.deadline == deadline
+    }
+
     static func key(for day: Date, calendar: Calendar = .current) -> String {
         let c = calendar.dateComponents([.year, .month, .day], from: day)
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)

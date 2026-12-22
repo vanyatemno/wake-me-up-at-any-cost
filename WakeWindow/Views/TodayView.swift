@@ -14,6 +14,7 @@ struct TodayView: View {
             if model.authorization == .denied {
                 PermissionCard()
             }
+            UnderwayCard()
             NextAlarmCard()
             TonightCard(showsMoveSheet: $showsMoveSheet)
             StreakCard(open: showHistory)
@@ -45,6 +46,37 @@ private struct PermissionCard: View {
             }
             .buttonStyle(FilledButtonStyle(fill: Theme.warning))
         }
+    }
+}
+
+// MARK: - Morning underway
+
+/// While this morning's alarms wait for the check: why changing the alarms doesn't stop them,
+/// and the way to the check. On the Today and Alarm tabs.
+struct UnderwayCard: View {
+    @Environment(WakeModel.self) private var model
+
+    var body: some View {
+        // Redrawn every minute: alarms ring on the minute.
+        TimelineView(.everyMinute) { context in
+            if let morning = model.underwayMorning(at: context.date) {
+                Card {
+                    CardHeader("Wake-up check", systemImage: "alarm.waves.left.and.right.fill", tint: Theme.warning)
+                    Text(text(for: morning, at: context.date))
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Solve the check") { model.openCheck() }
+                        .buttonStyle(FilledButtonStyle(fill: Theme.alarm))
+                }
+            }
+        }
+    }
+
+    private func text(for morning: Morning, at now: Date) -> String {
+        (now < morning.deadline
+            ? "This morning's alarms keep ringing until \(morning.deadline.timeText). Only solving the check stops them."
+            : "This morning's check is still open.")
+            + " Changes to your alarms apply after that."
     }
 }
 

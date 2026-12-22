@@ -245,20 +245,23 @@ final class WakeModel {
     func completeCheckIn(for morning: Morning) -> CheckIn {
         let checkIn = CheckIn(morningID: morning.id, at: .now, deadline: morning.deadline, isTest: morning.isTest)
         checkIns[checkIn.id] = checkIn
-        for alarm in scheduled where alarm.planned.morningID == morning.id {
+        // By window: the same day may already have a later one set, which must still ring.
+        let solved = scheduled.filter { morning.owns($0.planned) }
+        for alarm in solved {
             try? AlarmManager.shared.stop(id: alarm.alarmID)
             try? AlarmManager.shared.cancel(id: alarm.alarmID)
         }
-        scheduled.removeAll { $0.planned.morningID == morning.id }
+        scheduled.removeAll(where: solved.contains)
         // Passing one test ends testing: drop any other test runs so they don't ask again.
         if morning.isTest { discardTestRuns() }
         pruneOldCheckIns()
         save()
         // Up and checked in: that night's banner and notification go, the next night's take over.
+        // Changes to the plan that waited for the check apply now.
         Task {
             await sleepBanner.removeNotifications(for: morning.id)
             await sleepBanner.endActivities(for: morning.id)
-            await refreshBanner()
+            await syncAlarms()
         }
         return checkIn
     }
@@ -267,6 +270,21 @@ final class WakeModel {
     func postponeChallenge() {
         postponedMorningID = activeChallenge?.id
         activeChallenge = nil
+    }
+
+    /// The morning whose alarms are ringing (or have rung) and that still waits for its check.
+    /// Changes to the plan apply once it's solved.
+    func underwayMorning(at now: Date = .now) -> Morning? {
+        mornings.values
+            .filter { AlarmSync.isUnderway($0, checkIns: checkIns, now: now) }
+            .min { $0.start < $1.start }
+    }
+
+    /// "Solve the check": the way back after "Not now".
+    func openCheck() {
+        guard let morning = underwayMorning() else { return }
+        postponedMorningID = nil
+        activeChallenge = morning
     }
 
     /// "Start my day": just close. Another morning still waiting for a check-in comes back
@@ -363,7 +381,8 @@ final class WakeModel {
         lastError = nil
 
         // 1. Which mornings matter now, and what AlarmKit should ring for them.
-        mornings = AlarmSync.mornings(plan: plan, shifts: shifts, stored: mornings, limit: morningsAhead + 1, now: now)
+        mornings = AlarmSync.mornings(plan: plan, shifts: shifts, stored: mornings, checkIns: checkIns,
+                                      limit: morningsAhead + 1, now: now)
         pruneShifts(relevantIDs: Set(mornings.values.filter { !$0.isTest }.map(\.id)), now: now)
 
         // 2. Compare with what it actually has.
@@ -382,7 +401,7 @@ final class WakeModel {
             let id = UUID()
             do {
                 _ = try await AlarmManager.shared.schedule(id: id, configuration: configuration(for: planned))
-                if let morning = mornings[planned.morningID], !checkIns.covers(morning) {
+                if let morning = mornings.values.first(where: { $0.owns(planned) }), !checkIns.covers(morning) {
                     scheduled.append(ScheduledAlarm(alarmID: id, planned: planned))
                 } else {
                     // The user checked in (or restarted the test) while we were scheduling: undo.
