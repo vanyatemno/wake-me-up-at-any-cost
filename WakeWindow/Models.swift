@@ -87,7 +87,8 @@ nonisolated struct WakePlan: Codable, Equatable {
                   deadline > date
             else { continue }
             let fireDates = alarmOffsets.compactMap { calendar.date(byAdding: .minute, value: $0, to: start) }
-            result.append(Morning(id: id, start: start, deadline: deadline, fireDates: fireDates, isTest: false))
+            result.append(Morning(id: id, start: start, deadline: deadline, fireDates: fireDates, isTest: false,
+                                  utcOffset: calendar.timeZone.secondsFromGMT(for: start)))
         }
         return result
     }
@@ -215,6 +216,9 @@ nonisolated struct Morning: Codable, Hashable, Identifiable {
     /// When the first of its alarms was really set. Nil before that, and again once its times
     /// change. Optional, so mornings saved before it existed still load.
     var armedAt: Date?
+    /// The time zone its times were worked out in: seconds from UTC at `start`. Nil for a test run,
+    /// which is a fixed number of seconds away in any time zone, and in older saved data.
+    var utcOffset: Int?
 
     /// The first alarm that could ring, or nil when none was set in time. Later than `start` when
     /// the alarms were set (or switched on) in the middle of the window.
@@ -284,6 +288,9 @@ nonisolated struct PlannedAlarm: Codable, Hashable {
 nonisolated struct ScheduledAlarm: Codable, Hashable {
     let alarmID: UUID
     let planned: PlannedAlarm
+    /// Seconds from UTC when it rings, for an alarm that follows the phone's clock ("07:00,
+    /// wherever I am"). Nil for one set for a fixed moment.
+    var utcOffset: Int?
 }
 
 // MARK: - Check-ins (proof the user got up)

@@ -22,6 +22,9 @@ struct WakeWindowApp: App {
                         break
                     }
                 }
+                .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
+                    Task { await model.syncAlarms() }
+                }
         }
         .backgroundTask(.appRefresh(SleepBannerIDs.refreshTask)) {
             await WakeModel.shared.backgroundRefresh()

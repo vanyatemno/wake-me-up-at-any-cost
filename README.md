@@ -135,8 +135,9 @@ GitHub Actions (`.github/workflows/ci.yml`) builds the app and the widget extens
 
 ## How it works
 
-- Every time the app opens, `WakeModel.syncAlarms()` keeps the **next 3 mornings** scheduled as fixed-date AlarmKit alarms. It adds the missing ones, then cancels alarms that no longer match your plan. An edit is synced after a moment, or right away when the app leaves the screen.
+- Every time the app opens, `WakeModel.syncAlarms()` keeps the **next 3 mornings** scheduled as AlarmKit alarms. It adds the missing ones, then cancels alarms that no longer match your plan. An edit is synced after a moment, or right away when the app leaves the screen.
 - Each morning is a chain: `start, start + interval, …, deadline` (at most 15 alarms). Times that can't be set (too many alarms, a deadline before the start) leave the last alarms that could in place, and the app says so.
+- **Time zones.** Alarms less than 23 hours away are set as a time on the clock (AlarmKit's `.relative`), so 07:00 stays 07:00 when you fly overnight. AlarmKit takes only an hour and a minute for those, so alarms further ahead are set for a fixed moment, and the next sync that finds them within 23 hours replaces them. Test runs are always fixed.
 - After each sync the app counts the alarms AlarmKit really took. If some couldn't be set, Today and Alarm say "Only 5 of 7 alarms could be set", with the reason.
 - Once a morning's first alarm has rung, that morning keeps its times until the check is solved or its hour of late check-in is over. Switching the alarms off, or changing the times or days, applies after that. A window picked for later the same day is set right away, next to the one that's ringing. Today and Alarm say so, with a **Solve the check** button.
 - Solving the check calls `completeCheckIn`, which cancels that morning's remaining alarms and saves the check-in. A check-in counts for the window it was made in: change the plan to start again after that window's deadline, and it rings the same day.
@@ -182,6 +183,7 @@ The system keyboard and the Lock Screen keep the current iOS look; an app can't 
 ## Known limits and next steps
 
 - If the app isn't opened for 3+ days, the scheduled mornings run out. The banner's background refresh tops them up whenever iOS runs it, but that's best effort and only happens while the banner is on.
+- Mornings more than 23 hours ahead keep the time zone they were set in until the app opens again, or iOS runs it in the background.
 - The banner's change to **Below minimum** relies on the notification, the background refresh or the app running. If notifications are off and iOS skips the refresh, the banner may still show **Sleep now** until the app runs again, for example when you open it.
 - Alarms use the system sound. AlarmKit can play custom `.caf` sounds (`sound: .named("…")`), for example a gentler sound early in the window and a harsher one at the deadline.
 - "Smart" wake-up based on your sleep phase isn't possible from the iPhone alone. It would need an Apple Watch app that reads motion and heart rate during the night.

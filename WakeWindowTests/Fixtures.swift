@@ -47,9 +47,11 @@ enum Fixture {
         Dictionary(uniqueKeysWithValues: checkIns.map { ($0.id, $0) })
     }
 
-    /// Every alarm of the mornings, as if each had been scheduled.
+    /// Every alarm of the mornings, as if each had been scheduled to follow the clock.
     static func scheduled(_ mornings: Morning...) -> [ScheduledAlarm] {
-        mornings.flatMap(\.alarms).map { ScheduledAlarm(alarmID: UUID(), planned: $0) }
+        mornings.flatMap(\.alarms).map {
+            ScheduledAlarm(alarmID: UUID(), planned: $0, utcOffset: calendar.timeZone.secondsFromGMT(for: $0.fireDate))
+        }
     }
 
     /// What AlarmKit reports for alarms that are all still set.

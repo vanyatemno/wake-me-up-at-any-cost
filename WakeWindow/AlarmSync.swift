@@ -17,7 +17,8 @@ nonisolated enum AlarmSync {
         /// Alarms that no longer match the plan, and ones this app doesn't know about (for
         /// example after reinstalling).
         var cancel: [UUID]
-        /// Alarms that are missing, soonest first.
+        /// Alarms that are missing, soonest first. Also ones in `kept` that were set for a fixed
+        /// moment and can follow the clock by now: the new one replaces the old.
         var add: [PlannedAlarm]
     }
 
@@ -33,6 +34,9 @@ nonisolated enum AlarmSync {
     static let shortestNotice: TimeInterval = 5
     /// An alarm still set this long after its time is about to ring, not outdated.
     static let ringingSlack: TimeInterval = 60
+    /// How far ahead an alarm can follow the clock. AlarmKit takes only an hour and a minute for
+    /// those and rings at the next one, so it has to be today's or tomorrow's.
+    static let clockRange: ClosedRange<TimeInterval> = 60...(23 * 60 * 60)
 
     /// A real morning whose alarms have begun to ring and that still waits for its check.
     static func isUnderway(_ morning: Morning, checkIns: [String: CheckIn], now: Date) -> Bool {
@@ -75,6 +79,68 @@ nonisolated enum AlarmSync {
         return relevant
     }
 
+    // MARK: - Time zones
+
+    /// Whether an alarm can be set as a time on the clock, so that it still rings at 07:00 when
+    /// the phone wakes up in another time zone. Otherwise it's set for a fixed moment.
+    static func canFollowClock(_ fireDate: Date, now: Date, calendar: Calendar = .current) -> Bool {
+        guard clockRange.contains(fireDate.timeIntervalSince(now)) else { return false }
+        let time = calendar.dateComponents([.hour, .minute], from: fireDate)
+        let clockTime = DateComponents(hour: time.hour, minute: time.minute, second: 0)
+        // Not on a whole minute (a test run), or an hour the clocks go through twice: a fixed moment.
+        return calendar.nextDate(after: now, matching: clockTime, matchingPolicy: .nextTime) == fireDate
+    }
+
+    /// What was saved in another time zone, at the same times on this one's clock. That's when the
+    /// alarms that follow the clock ring now. The others don't move, so the next sync replaces them.
+    /// A morning that's checked in for is over and stays where it was.
+    ///
+    /// Flying east, the clock can jump over alarms: 07:00 in Kyiv is past in Dubai two hours early.
+    /// `live` tells which ones never rang, and the morning counts as armed only after those.
+    static func relocated(mornings: [String: Morning], scheduled: [ScheduledAlarm], checkIns: [String: CheckIn],
+                          live: [LiveAlarm], to timeZone: TimeZone,
+                          now: Date) -> (mornings: [String: Morning], scheduled: [ScheduledAlarm]) {
+        /// How much later 07:00 is here than where the offset is from.
+        func delay(of date: Date, from offset: Int) -> (seconds: TimeInterval, offset: Int) {
+            let guess = date.addingTimeInterval(Double(offset - timeZone.secondsFromGMT(for: date)))
+            let new = timeZone.secondsFromGMT(for: guess)
+            return (Double(offset - new), new)
+        }
+        let waitingIDs = Set(live.filter { !$0.isAlerting }.map(\.id))
+        let waiting = scheduled.filter { waitingIDs.contains($0.alarmID) }.map(\.planned)
+
+        let newMornings = mornings.mapValues { morning in
+            guard let offset = morning.utcOffset, !checkIns.covers(morning) else { return morning }
+            let delay = delay(of: morning.start, from: offset)
+            guard delay.seconds != 0 else { return morning }
+            var moved = Morning(id: morning.id, start: morning.start.addingTimeInterval(delay.seconds),
+                                deadline: morning.deadline.addingTimeInterval(delay.seconds),
+                                fireDates: morning.fireDates.map { $0.addingTimeInterval(delay.seconds) },
+                                isTest: morning.isTest, armedAt: morning.armedAt, utcOffset: delay.offset)
+            let waitingIndexes = Set(waiting.filter(morning.owns).map(\.index))
+            let skipped = moved.alarms.prefix {
+                $0.fireDate < now.addingTimeInterval(-ringingSlack) && waitingIndexes.contains($0.index)
+            }
+            if let last = skipped.last { moved.armedAt = last.fireDate }
+            return moved
+        }
+        let newScheduled = scheduled.map { alarm in
+            guard let offset = alarm.utcOffset else { return alarm }
+            let planned = alarm.planned
+            let delay = delay(of: planned.fireDate, from: offset)
+            guard delay.seconds != 0 else { return alarm }
+            return ScheduledAlarm(alarmID: alarm.alarmID,
+                                  planned: PlannedAlarm(morningID: planned.morningID,
+                                                        fireDate: planned.fireDate.addingTimeInterval(delay.seconds),
+                                                        deadline: planned.deadline.addingTimeInterval(delay.seconds),
+                                                        index: planned.index, total: planned.total),
+                                  utcOffset: delay.offset)
+        }
+        return (newMornings, newScheduled)
+    }
+
+    // MARK: - Alarms
+
     /// Marks the mornings that have alarms set as armed, from `now` unless they already were.
     static func armed(_ mornings: [String: Morning], scheduled: [ScheduledAlarm], now: Date) -> [String: Morning] {
         mornings.mapValues { morning in
@@ -97,7 +163,7 @@ nonisolated enum AlarmSync {
 
     /// Compares the alarms `mornings` need with the ones AlarmKit has.
     static func changes(mornings: [String: Morning], checkIns: [String: CheckIn], scheduled: [ScheduledAlarm],
-                        live: [LiveAlarm], now: Date) -> Changes {
+                        live: [LiveAlarm], now: Date, calendar: Calendar = .current) -> Changes {
         // Every alarm that may still ring. An alarm that's due any second belongs here too, or
         // opening the app right before it would cancel it.
         var desired: [String: PlannedAlarm] = [:]
@@ -117,9 +183,14 @@ nonisolated enum AlarmSync {
         let keptIDs = Set(kept.map(\.alarmID))
         let cancel = live.filter { !keptIDs.contains($0.id) && !$0.isAlerting }.map(\.id)
 
-        let keptKeys = Set(kept.map(\.planned.key))
+        let keptByKey = Dictionary(kept.map { ($0.planned.key, $0) }, uniquingKeysWith: { first, _ in first })
         let add = desired.values
-            .filter { !keptKeys.contains($0.key) && $0.fireDate > now.addingTimeInterval(shortestNotice) }
+            .filter { planned in
+                guard let kept = keptByKey[planned.key] else {
+                    return planned.fireDate > now.addingTimeInterval(shortestNotice)
+                }
+                return kept.utcOffset == nil && canFollowClock(planned.fireDate, now: now, calendar: calendar)
+            }
             .sorted { $0.fireDate < $1.fireDate }
         return Changes(kept: kept, cancel: cancel, add: add)
     }

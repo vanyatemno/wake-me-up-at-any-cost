@@ -156,6 +156,20 @@ final class WakeModel {
         checkIns = storage.load([String: CheckIn].self, key: Keys.checkIns) ?? [:]
         isLoaded = true
         mornings = AlarmSync.armedBeforeUpdate(mornings, scheduled: scheduled, now: .now)
+        followTimeZone()
+    }
+
+    /// The phone may have changed time zones since the mornings were saved. "07:00" stays 07:00.
+    private func followTimeZone() {
+        let relocated = AlarmSync.relocated(mornings: mornings, scheduled: scheduled, checkIns: checkIns,
+                                            live: (try? liveAlarms()) ?? [], to: .current, now: .now)
+        guard relocated.mornings != mornings || relocated.scheduled != scheduled else { return }
+        (mornings, scheduled) = relocated
+        save()
+    }
+
+    private func liveAlarms() throws -> [AlarmSync.LiveAlarm] {
+        try AlarmManager.shared.alarms.map { AlarmSync.LiveAlarm(id: $0.id, isAlerting: $0.state == .alerting) }
     }
 
     private func rememberValidTimes() {
@@ -423,6 +437,7 @@ final class WakeModel {
         guard authorization == .authorized else { return }
         let now = Date.now
         lastError = nil
+        followTimeZone()
 
         // 1. Which mornings matter now, and what AlarmKit should ring for them.
         mornings = AlarmSync.mornings(plan: ringingPlan, shifts: shifts, stored: mornings, checkIns: checkIns,
@@ -430,13 +445,12 @@ final class WakeModel {
         pruneShifts(relevantIDs: Set(mornings.values.filter { !$0.isTest }.map(\.id)), now: now)
 
         // 2. Compare with what it actually has.
-        guard let live = try? AlarmManager.shared.alarms else {
+        guard let live = try? liveAlarms() else {
             lastError = "Couldn't read the scheduled alarms. Try reopening the app."
             return
         }
         let changes = AlarmSync.changes(mornings: mornings, checkIns: checkIns, scheduled: scheduled,
-                                        live: live.map { AlarmSync.LiveAlarm(id: $0.id, isAlerting: $0.state == .alerting) },
-                                        now: now)
+                                        live: live, now: now)
 
         // 3. Schedule whatever is missing and cancel what no longer matches the plan.
         scheduled = changes.kept
@@ -449,28 +463,38 @@ final class WakeModel {
         } isFull: { error in
             if case AlarmManager.AlarmError.maximumLimitReached = error { true } else { false }
         }
-        if let (planned, error) = failed.last {
+        // One that's still set for a fixed moment isn't missing.
+        let set = Set(scheduled.map(\.planned.key))
+        if let (planned, error) = failed.last(where: { !set.contains($0.alarm.key) }) {
             lastError = "Couldn't schedule the \(timeText(planned.fireDate)) alarm: \(error.localizedDescription)"
         }
         shortfalls = AlarmSync.shortfalls(mornings: mornings, checkIns: checkIns, scheduled: scheduled, now: .now)
     }
 
-    /// Sets one alarm and saves it right away, in case iOS stops the app during the sync.
+    /// Sets one alarm and saves it right away, in case iOS stops the app during the sync. It
+    /// replaces the same alarm set for a fixed moment, if there is one.
     private func schedule(_ planned: PlannedAlarm) async throws {
         let id = UUID()
-        _ = try await AlarmManager.shared.schedule(id: id, configuration: configuration(for: planned))
+        let followsClock = AlarmSync.canFollowClock(planned.fireDate, now: .now)
+        _ = try await AlarmManager.shared.schedule(id: id, configuration: configuration(for: planned, followsClock: followsClock))
         guard let morning = mornings.values.first(where: { $0.owns(planned) }), !checkIns.covers(morning) else {
             // The user checked in (or restarted the test) while we were scheduling: undo.
             try? AlarmManager.shared.cancel(id: id)
             return
         }
-        scheduled.append(ScheduledAlarm(alarmID: id, planned: planned))
+        for replaced in scheduled where replaced.planned.key == planned.key {
+            try? AlarmManager.shared.cancel(id: replaced.alarmID)
+        }
+        scheduled.removeAll { $0.planned.key == planned.key }
+        scheduled.append(ScheduledAlarm(alarmID: id, planned: planned,
+                                        utcOffset: followsClock ? TimeZone.current.secondsFromGMT(for: planned.fireDate) : nil))
         mornings = AlarmSync.armed(mornings, scheduled: scheduled, now: .now)
         save()
     }
 
     /// What the alarm looks like when it rings. It gets more urgent as the deadline gets closer.
-    private func configuration(for planned: PlannedAlarm) -> AlarmManager.AlarmConfiguration<WakeMetadata> {
+    private func configuration(for planned: PlannedAlarm,
+                               followsClock: Bool) -> AlarmManager.AlarmConfiguration<WakeMetadata> {
         let title: String
         let tint: Color
         if planned.isDeadline {
@@ -497,7 +521,12 @@ final class WakeModel {
             metadata: WakeMetadata(morningID: planned.morningID),
             tintColor: tint)
 
-        return .alarm(schedule: .fixed(planned.fireDate),
+        let time = Calendar.current.dateComponents([.hour, .minute], from: planned.fireDate)
+        let schedule: Alarm.Schedule = followsClock
+            ? .relative(.init(time: .init(hour: time.hour ?? 0, minute: time.minute ?? 0), repeats: .never))
+            : .fixed(planned.fireDate)
+
+        return .alarm(schedule: schedule,
                       attributes: attributes,
                       secondaryIntent: ImUpIntent())
     }

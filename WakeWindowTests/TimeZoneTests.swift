@@ -1,0 +1,143 @@
+import Foundation
+import Testing
+@testable import WakeWindow
+
+struct TimeZoneTests {
+    private static let london = TimeZone(identifier: "Europe/London")!
+    private static var londonCalendar: Calendar {
+        var calendar = Fixture.calendar
+        calendar.timeZone = london
+        return calendar
+    }
+
+    // MARK: - Fixed moment or time on the clock
+
+    @Test func tomorrowsAlarmFollowsTheClock() {
+        #expect(AlarmSync.canFollowClock(Fixture.time(23, 7, 0), now: Fixture.time(22, 23, 0), calendar: Fixture.calendar))
+        #expect(AlarmSync.canFollowClock(Fixture.time(23, 7, 0), now: Fixture.time(22, 8, 0), calendar: Fixture.calendar))
+    }
+
+    /// AlarmKit would ring the next 07:00, a day (or two) early.
+    @Test func anAlarmADayOrMoreAheadIsSetForAFixedMoment() {
+        #expect(!AlarmSync.canFollowClock(Fixture.time(23, 7, 0), now: Fixture.time(22, 7, 0), calendar: Fixture.calendar))
+        #expect(!AlarmSync.canFollowClock(Fixture.time(23, 7, 0), now: Fixture.time(22, 6, 0), calendar: Fixture.calendar))
+        #expect(!AlarmSync.canFollowClock(Fixture.time(24, 7, 0), now: Fixture.time(22, 23, 0), calendar: Fixture.calendar))
+    }
+
+    /// Set too late, it would ring tomorrow.
+    @Test func anAlarmAMinuteAheadIsSetForAFixedMoment() {
+        #expect(!AlarmSync.canFollowClock(Fixture.time(23, 7, 0), now: Fixture.time(23, 6, 59, 30), calendar: Fixture.calendar))
+    }
+
+    @Test func aTestRunIsSetForAFixedMoment() {
+        let test = Fixture.testRun(at: Fixture.time(22, 20, 0, 17))
+        #expect(test.fireDates.allSatisfy { !AlarmSync.canFollowClock($0, now: Fixture.time(22, 20, 0, 17), calendar: Fixture.calendar) })
+    }
+
+    // MARK: - Replacing fixed alarms
+
+    @Test func aFixedAlarmIsReplacedOnceItCanFollowTheClock() {
+        let morning = Fixture.morning(23)
+        let fixed = Fixture.scheduled(morning).map { ScheduledAlarm(alarmID: $0.alarmID, planned: $0.planned) }
+        let early = AlarmSync.changes(mornings: Fixture.byID(morning), checkIns: [:], scheduled: fixed,
+                                      live: Fixture.live(fixed), now: Fixture.time(22, 6, 0), calendar: Fixture.calendar)
+        #expect(early.add.isEmpty)
+
+        let evening = AlarmSync.changes(mornings: Fixture.byID(morning), checkIns: [:], scheduled: fixed,
+                                        live: Fixture.live(fixed), now: Fixture.time(22, 20, 0), calendar: Fixture.calendar)
+        #expect(evening.add == morning.alarms)
+        // The old one goes only once the new one is set.
+        #expect(evening.kept == fixed)
+        #expect(evening.cancel.isEmpty)
+    }
+
+    @Test func anAlarmThatFollowsTheClockStays() {
+        let morning = Fixture.morning(23)
+        let scheduled = Fixture.scheduled(morning)
+        let changes = AlarmSync.changes(mornings: Fixture.byID(morning), checkIns: [:], scheduled: scheduled,
+                                        live: Fixture.live(scheduled), now: Fixture.time(22, 20, 0), calendar: Fixture.calendar)
+        #expect(changes == AlarmSync.Changes(kept: scheduled, cancel: [], add: []))
+    }
+
+    // MARK: - Another time zone
+
+    private static func relocated(_ morning: Morning, scheduled: [ScheduledAlarm], alerting: ScheduledAlarm? = nil,
+                                  checkIns: [String: CheckIn] = [:], to timeZone: TimeZone,
+                                  now: Date) -> (mornings: [String: Morning], scheduled: [ScheduledAlarm]) {
+        AlarmSync.relocated(mornings: Fixture.byID(morning), scheduled: scheduled, checkIns: checkIns,
+                            live: Fixture.live(scheduled, alerting: alerting), to: timeZone, now: now)
+    }
+
+    /// Kyiv to London overnight: 07:00 is two hours later there.
+    @Test func aMorningKeepsItsTimeOnTheClock() throws {
+        let morning = Fixture.morning(23)
+        let relocated = Self.relocated(morning, scheduled: Fixture.scheduled(morning), to: Self.london,
+                                       now: Fixture.time(23, 2, 0))
+        let inLondon = try #require(relocated.mornings[morning.id])
+        #expect(inLondon.start == Fixture.time(23, 9, 0))
+        #expect(inLondon.deadline == Fixture.time(23, 9, 30))
+        #expect(inLondon.armedAt == morning.armedAt)
+        #expect(relocated.scheduled.map(\.planned) == inLondon.alarms)
+        // The plan gives the same morning there, so nothing has to be set again.
+        let planned = Fixture.plan().mornings(endingAfter: Fixture.time(23, 2, 0), limit: 1, calendar: Self.londonCalendar)
+        #expect(planned.map(\.start) == [inLondon.start])
+
+        // At 07:10 Kyiv time nothing has rung yet; at 07:10 London time it has.
+        #expect(!AlarmSync.isUnderway(inLondon, checkIns: [:], now: Fixture.time(23, 7, 10)))
+        #expect(AlarmSync.isUnderway(inLondon, checkIns: [:], now: Fixture.time(23, 9, 10)))
+    }
+
+    @Test func fixedAlarmsAndTestRunsStayWhereTheyAre() {
+        let morning = Fixture.morning(23)
+        let fixed = Fixture.scheduled(morning).map { ScheduledAlarm(alarmID: $0.alarmID, planned: $0.planned) }
+        let test = Fixture.testRun(at: Fixture.time(22, 20, 0))
+        let relocated = Self.relocated(test, scheduled: fixed, to: Self.london, now: Fixture.time(22, 20, 0))
+        #expect(relocated.scheduled == fixed)
+        #expect(relocated.mornings == Fixture.byID(test))
+    }
+
+    /// The clocks change during the night: same time zone, another offset at each end.
+    @Test func daylightSavingMovesNothing() throws {
+        let evening = try #require(Self.londonCalendar.date(from: DateComponents(year: 2027, month: 3, day: 27, hour: 20)))
+        let mornings = Fixture.plan().mornings(endingAfter: evening, limit: 2, calendar: Self.londonCalendar)
+        let stored = Dictionary(uniqueKeysWithValues: mornings.map { ($0.id, $0) })
+        #expect(AlarmSync.relocated(mornings: stored, scheduled: [], checkIns: [:], live: [], to: Self.london,
+                                    now: evening).mornings == stored)
+    }
+
+    /// Solved in Kyiv, then a flight west: it must not turn into a morning that's still ahead.
+    @Test func aSolvedMorningStaysSolved() {
+        let morning = Fixture.morning(23)
+        let solved = Fixture.solved(Fixture.checkIn(morning, at: Fixture.time(23, 7, 5)))
+        let relocated = Self.relocated(morning, scheduled: [], checkIns: solved, to: Self.london, now: Fixture.time(23, 8, 0))
+        #expect(relocated.mornings == Fixture.byID(morning))
+    }
+
+    /// Kyiv to Dubai, two hours ahead. The phone finds out at 05:42 Kyiv time, 07:42 in Dubai: the
+    /// window is over there, and none of its alarms rang.
+    @Test func aMorningTheClockJumpedOverIsNotMissed() throws {
+        let morning = Fixture.morning(23), dubai = try #require(TimeZone(identifier: "Asia/Dubai"))
+        let landed = Fixture.time(23, 5, 42)
+        let relocated = Self.relocated(morning, scheduled: Fixture.scheduled(morning), to: dubai, now: landed)
+        let inDubai = try #require(relocated.mornings[morning.id])
+        #expect(inDubai.start == Fixture.time(23, 5, 0))
+        #expect(inDubai.firstRing == nil)
+        #expect(DueCheck.morning(in: relocated.mornings, checkIns: [:], now: landed) == nil)
+    }
+
+    /// Landing at 07:12 there: the rest of the window still rings, and asks for its check.
+    @Test func theRestOfAWindowTheClockJumpedIntoStillCounts() throws {
+        let morning = Fixture.morning(23), dubai = try #require(TimeZone(identifier: "Asia/Dubai"))
+        let relocated = Self.relocated(morning, scheduled: Fixture.scheduled(morning), to: dubai, now: Fixture.time(23, 5, 12))
+        #expect(relocated.mornings[morning.id]?.firstRing == Fixture.time(23, 5, 15))
+    }
+
+    /// The phone changed its clock during the night and rang on time. The app only finds out when
+    /// it's opened at 07:06 there.
+    @Test func alarmsThatRangOnTheNewClockStillCount() throws {
+        let morning = Fixture.morning(23), dubai = try #require(TimeZone(identifier: "Asia/Dubai"))
+        let left = Array(Fixture.scheduled(morning).dropFirst())   // 07:00 was stopped, 07:05 rings
+        let relocated = Self.relocated(morning, scheduled: left, alerting: left[0], to: dubai, now: Fixture.time(23, 5, 6))
+        #expect(relocated.mornings[morning.id]?.firstRing == Fixture.time(23, 5, 0))
+    }
+}
