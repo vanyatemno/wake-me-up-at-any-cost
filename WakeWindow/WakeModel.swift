@@ -320,7 +320,7 @@ final class WakeModel {
     func completeCheckIn(for morning: Morning) -> CheckIn {
         // With the times it has now, in case it moved while the check was open.
         let morning = DueCheck.current(morning, in: mornings, checkIns: checkIns, now: .now) ?? morning
-        let checkIn = CheckIn(morningID: morning.id, at: .now, deadline: morning.deadline, isTest: morning.isTest)
+        let checkIn = CheckIn(morning, at: .now)
         checkIns[checkIn.id] = checkIn
         // By window: the same day may already have a later one set, which must still ring.
         let solved = scheduled.filter { morning.owns($0.planned) }

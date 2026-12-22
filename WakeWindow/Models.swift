@@ -338,20 +338,27 @@ nonisolated struct CheckIn: Codable, Hashable, Identifiable {
     let at: Date
     let deadline: Date
     let isTest: Bool
-    /// True when the check was never solved. Optional, so older check-ins still load.
+    /// The morning's time zone, in seconds from UTC. Optional, so older check-ins still load.
+    private var utcOffset: Int?
+    /// True when the check was never solved. Optional too.
     private var missed: Bool?
 
-    init(morningID: String, at: Date, deadline: Date, isTest: Bool) {
-        self.morningID = morningID
-        self.at = at
-        self.deadline = deadline
-        self.isTest = isTest
+    /// The morning's check was solved at `date`.
+    init(_ morning: Morning, at date: Date) {
+        morningID = morning.id
+        at = date
+        deadline = morning.deadline
+        isTest = morning.isTest
+        utcOffset = morning.utcOffset
     }
 
     /// The record of a morning whose alarms rang and whose check nobody solved.
     static func missed(_ morning: Morning) -> CheckIn {
-        var checkIn = CheckIn(morningID: morning.id, at: morning.deadline, deadline: morning.deadline, isTest: morning.isTest)
+        var checkIn = CheckIn(morning, at: morning.deadline)
         checkIn.missed = true
+        // It answers for those alarms only. The same time further west, on the same date, still
+        // rings: the user isn't known to be up.
+        checkIn.utcOffset = nil
         return checkIn
     }
 
@@ -363,8 +370,13 @@ nonisolated struct CheckIn: Codable, Hashable, Identifiable {
 
     /// Whether this check-in answers for `morning`: the same day, and a window that began by the
     /// deadline that was met (or missed). One that begins later is a new alarm and must ring.
+    ///
+    /// Later on the clock, not in time: after a flight west the same 07:00 comes once more.
     func covers(_ morning: Morning) -> Bool {
-        morningID == morning.id && morning.start <= deadline
+        guard morningID == morning.id else { return false }
+        var start = morning.start
+        if let utcOffset, let there = morning.utcOffset { start += TimeInterval(there - utcOffset) }
+        return start <= deadline
     }
 
     var wasOnTime: Bool { !wasMissed && at <= deadline }

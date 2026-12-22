@@ -225,4 +225,24 @@ struct TimeZoneTests {
         // More than 23 hours ahead, so this time for a fixed moment.
         #expect(!changes.add.contains { AlarmSync.canFollowClock($0.fireDate, now: landed, calendar: Self.losAngeles) })
     }
+
+    /// Up at 07:05 in Sydney on the 22nd. In Los Angeles it's 06:15 on the 22nd again.
+    @Test func aMorningSolvedInSydneyDoesNotRingAgainInLosAngeles() {
+        func the22nd(hour: Int = 7, in calendar: Calendar) -> Morning {
+            Fixture.plan(hour: hour).mornings(endingAfter: Self.time(22, 0, 0, in: calendar), limit: 1, calendar: calendar)[0]
+        }
+        func added(_ morning: Morning, checkIn: CheckIn) -> Int {
+            AlarmSync.changes(mornings: Fixture.byID(morning), checkIns: Fixture.solved(checkIn), scheduled: [], live: [],
+                              now: Self.time(22, 6, 15, in: Self.losAngeles), calendar: Self.losAngeles).add.count
+        }
+        let inSydney = the22nd(in: Self.sydney), inLosAngeles = the22nd(in: Self.losAngeles)
+        #expect(inSydney.id == inLosAngeles.id)
+        let solved = Fixture.checkIn(inSydney, at: Self.time(22, 7, 5, in: Self.sydney))
+        #expect(solved.covers(inSydney))
+        #expect(added(inLosAngeles, checkIn: solved) == 0)
+        // A later time picked there is a new alarm, and a missed morning gets another chance.
+        #expect(added(the22nd(hour: 9, in: Self.losAngeles), checkIn: solved) == 7)
+        #expect(CheckIn.missed(inSydney).covers(inSydney))
+        #expect(added(inLosAngeles, checkIn: .missed(inSydney)) == 7)
+    }
 }

@@ -40,7 +40,7 @@ enum Fixture {
     }
 
     static func checkIn(_ morning: Morning, at date: Date) -> CheckIn {
-        CheckIn(morningID: morning.id, at: date, deadline: morning.deadline, isTest: morning.isTest)
+        CheckIn(morning, at: date)
     }
 
     static func solved(_ checkIns: CheckIn...) -> [String: CheckIn] {

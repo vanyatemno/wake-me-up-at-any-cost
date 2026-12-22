@@ -60,9 +60,10 @@ struct CheckInTests {
         let last = F.morning(22)
         let mornings = (0..<100).map { daysAgo in
             let shift = -Double(daysAgo) * 24 * 60 * 60
-            return CheckIn(morningID: Morning.key(for: last.start.addingTimeInterval(shift), calendar: F.calendar),
-                           at: F.time(22, 7, 10).addingTimeInterval(shift),
-                           deadline: last.deadline.addingTimeInterval(shift), isTest: false)
+            let start = last.start.addingTimeInterval(shift)
+            let morning = Morning(id: Morning.key(for: start, calendar: F.calendar), start: start,
+                                  deadline: last.deadline.addingTimeInterval(shift), fireDates: [], isTest: false)
+            return F.checkIn(morning, at: F.time(22, 7, 10).addingTimeInterval(shift))
         }
         let kept = Dictionary(uniqueKeysWithValues: mornings.map { ($0.id, $0) }).recent(at: F.time(22, 12, 0))
         #expect(kept.onTimeStreak == 100)
