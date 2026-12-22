@@ -23,6 +23,10 @@ struct TodayView: View {
             MoveMorningSheet()
                 .environment(model)
         }
+        .onChange(of: model.activeChallenge?.id) { _, due in
+            // The check can't cover the screen while a sheet is up.
+            if due != nil { showsMoveSheet = false }
+        }
         .task {
             if DebugLaunch.opensMoveSheet { showsMoveSheet = true }
         }

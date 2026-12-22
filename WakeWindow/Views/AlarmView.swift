@@ -70,6 +70,10 @@ struct AlarmView: View {
                     .environment(model)
             }
         }
+        .onChange(of: model.activeChallenge?.id) { _, due in
+            // The check can't cover the screen while a sheet is up.
+            if due != nil { editing = nil }
+        }
     }
 
     private var alarmCountText: String {
