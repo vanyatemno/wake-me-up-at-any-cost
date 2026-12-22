@@ -88,4 +88,21 @@ struct DueCheckTests {
         let solved = F.solved(F.checkIn(morning, at: F.time(22, 7, 5)))
         #expect(next(open: morning, replacingSolved: true, later, checkIns: solved, at: F.time(22, 9, 0)) == later)
     }
+
+    /// "+30 min" on the banner while the check is open early, at 06:50.
+    @Test func anOpenCheckFollowsAMove() {
+        let quarterLater = F.morning(22, shifts: ["2026-12-22": 15])
+        #expect(next(open: morning, quarterLater, at: F.time(22, 6, 50)) == quarterLater)
+        let hourLater = F.morning(22, shifts: ["2026-12-22": 60])
+        #expect(next(open: morning, hourLater, at: F.time(22, 6, 50)) == nil)
+        #expect(next(open: nil, hourLater, at: F.time(22, 7, 30)) == hourLater)
+    }
+
+    /// The first window waits for its check, and a later one is set.
+    @Test func anOpenCheckIsNotMistakenForALaterWindow() {
+        let later = F.morning(22, plan: F.plan(hour: 9), armedAt: F.time(22, 7, 40))
+        #expect(DueCheck.next(open: morning, replacingSolved: false,
+                              in: [later.id: later, later.id + "|underway": morning], checkIns: [:],
+                              now: F.time(22, 7, 45)) == morning)
+    }
 }

@@ -310,6 +310,8 @@ final class WakeModel {
     /// Called when the user solved the challenge: cancels the rest of that morning's alarms.
     @discardableResult
     func completeCheckIn(for morning: Morning) -> CheckIn {
+        // With the times it has now, in case it moved while the check was open.
+        let morning = DueCheck.current(morning, in: mornings, checkIns: checkIns, now: .now) ?? morning
         let checkIn = CheckIn(morningID: morning.id, at: .now, deadline: morning.deadline, isTest: morning.isTest)
         checkIns[checkIn.id] = checkIn
         // By window: the same day may already have a later one set, which must still ring.
@@ -393,7 +395,11 @@ final class WakeModel {
         let next = DueCheck.next(open: activeChallenge, replacingSolved: replacingSolved,
                                  in: mornings, checkIns: checkIns, now: .now)
         guard next != activeChallenge, next == nil || next?.id != postponedMorningID else { return }
-        showChallenge(next)
+        if let next, let open = activeChallenge, next.id == open.id, !checkIns.covers(open) {
+            activeChallenge = next   // the same check with new times: its progress stays
+        } else {
+            showChallenge(next)
+        }
     }
 
     private func showChallenge(_ morning: Morning?) {

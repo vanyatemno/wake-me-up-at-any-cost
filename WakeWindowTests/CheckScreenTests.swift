@@ -68,4 +68,13 @@ struct CheckScreenTests {
         await model.syncAlarms()
         #expect(model.activeChallenge == nil)
     }
+
+    /// Its alarms were moved ten minutes later while the check was open.
+    @Test func aCheckInCountsForTheMorningsCurrentTimes() throws {
+        let moved = Self.morning("today", startedMinutesAgo: -5)
+        let model = try Self.model(moved)
+        model.imUpTapped()
+        let checkIn = model.completeCheckIn(for: Self.morning("today", startedMinutesAgo: 5))
+        #expect(checkIn.deadline == moved.deadline)
+    }
 }

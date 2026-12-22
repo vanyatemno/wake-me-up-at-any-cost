@@ -13,8 +13,17 @@ nonisolated enum DueCheck {
         let due = morning(in: mornings, checkIns: checkIns, now: now)
         guard let open else { return due }
         if checkIns.covers(open) { return replacingSolved ? due ?? open : open }
-        // Left open until its hour of late check-in was over: too late to solve it.
-        return isDue(open, checkIns: checkIns, now: now) ? open : due
+        // Closed when it was left open until its hour of late check-in was over (too late to solve
+        // it), or when its alarms moved to later (too early).
+        return current(open, in: mornings, checkIns: checkIns, now: now) ?? due
+    }
+
+    /// The open check's morning with the times it has now: the banner's buttons can move it while
+    /// its check is open. Nil when there's nothing to solve for it any more, or not yet.
+    static func current(_ open: Morning, in mornings: [String: Morning],
+                        checkIns: [String: CheckIn], now: Date) -> Morning? {
+        let current = mornings.values.first { $0.id == open.id && $0.deadline == open.deadline } ?? mornings[open.id]
+        return current.flatMap { isDue($0, checkIns: checkIns, now: now) ? $0 : nil }
     }
 
     /// The morning that still needs a check-in, if we're inside its window.
