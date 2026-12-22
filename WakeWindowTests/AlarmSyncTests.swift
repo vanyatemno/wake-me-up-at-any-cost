@@ -108,4 +108,49 @@ struct AlarmSyncTests {
                                         now: F.time(22, 6, 41))
         #expect(changes.add == later.alarms)
     }
+
+    // MARK: Armed mornings
+
+    @Test func aMorningIsArmedOnceItHasAlarms() {
+        let now = F.time(22, 20, 0)
+        var tomorrow = F.morning(23), later = F.morning(24)
+        tomorrow.armedAt = nil
+        later.armedAt = nil
+        let armed = AlarmSync.armed(F.byID(tomorrow, later), scheduled: F.scheduled(tomorrow), now: now)
+        #expect(armed[tomorrow.id]?.armedAt == now)
+        #expect(armed[later.id]?.armedAt == nil, "its alarms weren't set")
+        // A later sync doesn't move it.
+        let again = AlarmSync.armed(armed, scheduled: F.scheduled(tomorrow), now: F.time(22, 21, 0))
+        #expect(again[tomorrow.id]?.armedAt == now)
+    }
+
+    @Test func newTimesDisarmAMorning() {
+        func armedAt(_ plan: WakePlan) -> Date? {
+            AlarmSync.mornings(plan: plan, shifts: [:], stored: F.byID(F.morning(23)), limit: 1,
+                               now: F.time(22, 21, 0), calendar: F.calendar)["2026-12-23"]?.armedAt
+        }
+        #expect(armedAt(F.plan()) == F.time(22, 20, 0))
+        #expect(armedAt(F.plan(hour: 8)) == nil)
+    }
+
+    /// Mornings saved before `armedAt` existed.
+    @Test func olderSavedMorningsStillLoad() throws {
+        let json = #"{"id":"2026-12-23","start":0,"deadline":1800,"fireDates":[0,1800],"isTest":false}"#
+        #expect(try JSONDecoder().decode(Morning.self, from: Data(json.utf8)).armedAt == nil)
+    }
+
+    /// The first ring after updating the app opens it with what the old version saved.
+    @Test func alarmsSetBeforeTheUpdateStillAskForACheck() {
+        func saved(_ day: Int) -> Morning {
+            var morning = F.morning(day)
+            morning.armedAt = nil
+            return morning
+        }
+        let yesterday = saved(21), today = saved(22), tomorrow = saved(23)
+        let now = F.time(22, 7, 0, 5)
+        let mornings = AlarmSync.armedBeforeUpdate(F.byID(yesterday, today, tomorrow),
+                                                   scheduled: F.scheduled(yesterday, today), now: now)
+        #expect(DueCheck.morning(in: mornings, checkIns: [:], now: now)?.id == today.id)
+        #expect(mornings[tomorrow.id] == tomorrow, "it has no alarms")
+    }
 }

@@ -36,12 +36,37 @@ nonisolated enum AlarmSync {
         var relevant: [String: Morning] = [:]
         for morning in plan.mornings(endingAfter: now.addingTimeInterval(-lateCheckIn), limit: limit,
                                      shifts: shifts, calendar: calendar) {
+            var morning = morning
+            if let known = stored[morning.id], known.start == morning.start, known.deadline == morning.deadline {
+                morning.armedAt = known.armedAt
+            }
             relevant[morning.id] = morning
         }
         for morning in stored.values where morning.isTest && morning.deadline.addingTimeInterval(lateCheckIn) > now {
             relevant[morning.id] = morning
         }
         return relevant
+    }
+
+    /// Marks the mornings that have alarms set as armed, from `now` unless they already were.
+    static func armed(_ mornings: [String: Morning], scheduled: [ScheduledAlarm], now: Date) -> [String: Morning] {
+        let set = Set(scheduled.map(\.planned.morningID))
+        return mornings.mapValues { morning in
+            guard morning.armedAt == nil, set.contains(morning.id) else { return morning }
+            var morning = morning
+            morning.armedAt = now
+            return morning
+        }
+    }
+
+    /// Mornings saved by a version of the app that didn't note when their alarms were set. If they
+    /// have alarms, those were set before the update. Mornings that are over stay as they are:
+    /// nobody knows any more whether they were missed.
+    static func armedBeforeUpdate(_ mornings: [String: Morning], scheduled: [ScheduledAlarm], now: Date) -> [String: Morning] {
+        let armed = armed(mornings, scheduled: scheduled, now: .distantPast)
+        return mornings.merging(armed) { old, new in
+            new.deadline.addingTimeInterval(lateCheckIn) >= now ? new : old
+        }
     }
 
     /// Compares the alarms `mornings` need with the ones AlarmKit has.

@@ -21,9 +21,18 @@ enum Fixture {
                  weekdays: Set(1...7))
     }
 
-    /// The plan's morning on that day of December 2026.
-    static func morning(_ day: Int, plan: WakePlan = plan(), shifts: [String: Int] = [:]) -> Morning {
-        plan.mornings(endingAfter: time(day, 0, 0), limit: 1, shifts: shifts, calendar: calendar)[0]
+    /// The plan's morning on that day of December 2026. Its alarms were set the evening before,
+    /// unless `armedAt` says otherwise.
+    static func morning(_ day: Int, plan: WakePlan = plan(), shifts: [String: Int] = [:], armedAt: Date? = nil) -> Morning {
+        var morning = plan.mornings(endingAfter: time(day, 0, 0), limit: 1, shifts: shifts, calendar: calendar)[0]
+        morning.armedAt = armedAt ?? time(day - 1, 20, 0)
+        return morning
+    }
+
+    static func testRun(at now: Date) -> Morning {
+        var test = Morning.testRun(startingIn: 60, now: now)
+        test.armedAt = now
+        return test
     }
 
     static func byID(_ mornings: Morning...) -> [String: Morning] {

@@ -21,7 +21,7 @@ struct DueCheckTests {
     }
 
     @Test func aTestRunOpensAtItsFirstAlarm() {
-        let test = Morning.testRun(startingIn: 60, now: F.time(22, 20, 0))
+        let test = F.testRun(at: F.time(22, 20, 0))
         #expect(due(test, at: F.time(22, 20, 0, 59)) == nil)
         #expect(due(test, at: F.time(22, 20, 1))?.id == test.id)
     }
@@ -29,5 +29,26 @@ struct DueCheckTests {
     @Test func aSolvedMorningIsNotDue() {
         let solved = F.solved(F.checkIn(morning, at: F.time(22, 7, 5)))
         #expect(due(morning, checkIns: solved, at: F.time(22, 7, 10)) == nil)
+    }
+
+    @Test func aMorningWithoutAlarmsIsNotDue() {
+        // First launch at 07:50: the 07:00 window ended at 07:30, and nothing ever rang.
+        var never = morning
+        never.armedAt = nil
+        #expect(due(never, at: F.time(22, 7, 50)) == nil)
+    }
+
+    @Test func anAlarmSetForSoonOpensWhenItRings() {
+        let soon = F.morning(22, armedAt: F.time(22, 6, 50))
+        #expect(due(soon, at: F.time(22, 6, 51)) == nil)
+        #expect(due(soon, at: F.time(22, 7, 0))?.id == soon.id)
+    }
+
+    @Test func alarmsSwitchedOnMidWindowOpenAtTheirFirstRing() {
+        let late = F.morning(22, armedAt: F.time(22, 7, 12))
+        #expect(due(late, at: F.time(22, 7, 13)) == nil)
+        #expect(due(late, at: F.time(22, 7, 15))?.id == late.id)
+        // Switched on after the last alarm: nothing to solve.
+        #expect(due(F.morning(22, armedAt: F.time(22, 7, 40)), at: F.time(22, 7, 41)) == nil)
     }
 }

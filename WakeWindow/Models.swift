@@ -194,6 +194,15 @@ nonisolated struct Morning: Codable, Hashable, Identifiable {
     let deadline: Date
     let fireDates: [Date]
     let isTest: Bool
+    /// When the first of its alarms was really set. Nil before that, and again once its times
+    /// change. Optional, so mornings saved before it existed still load.
+    var armedAt: Date?
+
+    /// The first alarm that could ring, or nil when none was set in time. Later than `start` when
+    /// the alarms were set (or switched on) in the middle of the window.
+    var firstRing: Date? {
+        armedAt.flatMap { armedAt in fireDates.first { $0 > armedAt } }
+    }
 
     /// Every alarm of the chain, first to last.
     var alarms: [PlannedAlarm] {

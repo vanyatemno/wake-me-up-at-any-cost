@@ -137,6 +137,7 @@ final class WakeModel {
         scheduled = storage.load([ScheduledAlarm].self, key: Keys.scheduled) ?? []
         checkIns = storage.load([String: CheckIn].self, key: Keys.checkIns) ?? [:]
         isLoaded = true
+        mornings = AlarmSync.armedBeforeUpdate(mornings, scheduled: scheduled, now: .now)
     }
 
     // MARK: - App lifecycle
@@ -392,6 +393,7 @@ final class WakeModel {
                 lastError = "Couldn't schedule the \(time) alarm: \(error.localizedDescription)"
             }
         }
+        mornings = AlarmSync.armed(mornings, scheduled: scheduled, now: now)
 
         save()
     }
