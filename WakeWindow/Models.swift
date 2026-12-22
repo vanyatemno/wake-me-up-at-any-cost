@@ -62,7 +62,9 @@ nonisolated struct WakePlan: Codable, Equatable {
         guard isEnabled, problem == nil else { return [] }
         var result: [Morning] = []
         let firstDay = calendar.startOfDay(for: date)
-        for dayOffset in 0..<15 where result.count < limit {
+        // From the day before: a late window, or one moved later, can end after midnight. One day
+        // back is enough, since a window and a move are at most 3 hours each.
+        for dayOffset in -1..<15 where result.count < limit {
             guard let day = calendar.date(byAdding: .day, value: dayOffset, to: firstDay),
                   weekdays.contains(calendar.component(.weekday, from: day)),
                   let planned = calendar.date(bySettingHour: wakeHour, minute: wakeMinute, second: 0, of: day)
