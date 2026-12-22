@@ -42,6 +42,7 @@ Three targets: the app (`WakeWindow`), a widget extension (`WakeWindowWidgetsExt
 | `WakeWindow/HandCheck/HandCamera.swift` | The front camera and Vision's hand-pose request, about 15 frames a second; the camera preview |
 | `WakeWindow/HandCheck/HandAnswerView.swift` | The fingers answer: preview, count ring, status line, keypad fallback |
 | `WakeWindowTests/` | Unit tests (Swift Testing) for the problems, the finger counting, the hold timer and the settings |
+| `.github/workflows/ci.yml` | CI: builds the app and runs the unit tests on GitHub's macOS runners (see [Continuous integration](#continuous-integration)) |
 | `Shared/SleepGoal.swift` | Sleep goal (ideal and minimum hours) and one night's bedtimes and phases. Foundation only |
 | `Shared/SleepActivityAttributes.swift` | What the Live Activity shows: the night, the goal, the deadline, how far the morning was moved |
 | `Shared/MoveAlarmIntent.swift` | The banner's **Sleep 6 h** / **+30 min** buttons. iOS runs them in the app's process, without opening it |
@@ -50,7 +51,7 @@ Three targets: the app (`WakeWindow`), a widget extension (`WakeWindowWidgetsExt
 
 ## What you need
 
-- A **Mac** with **Xcode 26 or newer** (free on the Mac App Store)
+- A **Mac** with **Xcode 27 or newer** (free on the Mac App Store). The app still runs on iOS 26.1, but it calls one iOS 27 API when it's available, and only Xcode 27 can build that.
 - An **iPhone on iOS 26.1 or newer**, and a USB cable
 - An **Apple ID**. A free one is enough to run the app on your own phone.
 
@@ -118,6 +119,15 @@ For example: `xcrun simctl terminate booted com.ivan.WakeWindow; xcrun simctl la
 The unit tests run in the Simulator: `xcodebuild test -project WakeWindow.xcodeproj -scheme WakeWindow -destination 'platform=iOS Simulator,name=<a simulator>'`, or **⌘U** in Xcode. Terminate first: iOS may have relaunched the app in the background without the arguments. The Dynamic Island only appears in `xcrun simctl io <device> screenshot --mask=black` screenshots.
 
 If something doesn't ring, check that alarms are allowed for WakeWindow in **Settings → Apps → WakeWindow**. Then run the app from Xcode and read the red error line in the app, or the Xcode console.
+
+## Continuous integration
+
+GitHub Actions (`.github/workflows/ci.yml`) builds the app and the widget extension and runs the unit tests in the Simulator. It runs on every pull request, on every push to `alpha` and `main`, and on demand (**Actions → CI → Run workflow**). Changes that only touch Markdown or `IconConcepts/` are skipped, and a new push to a pull request cancels the run still going.
+
+- **Runner:** `xcode-27`, GitHub's standard macOS image with Xcode 27. The `macos-26` images only have Xcode 26, which can't build the app. The workflow pins Xcode 27.3 (the same build, 27C47, as on the Mac) and tests on an iPhone 18 Pro simulator. Signing is off (`CODE_SIGNING_ALLOWED=NO`), so it needs no certificates or secrets.
+- **Cost:** the repository is private, so macOS minutes come out of the free plan's included usage: $12 a month, about 190 macOS minutes at $0.062 a minute. It resets every month. Without a payment method on the account, runs stop when it runs out instead of being billed. Each run is capped at 25 minutes.
+- **When it fails:** errors show up as annotations on the pull request, and the run keeps the test results (`TestResults.xcresult`, which opens in Xcode) for 7 days.
+- **The same check on the Mac:** `xcodebuild test -project WakeWindow.xcodeproj -scheme WakeWindow -destination 'platform=iOS Simulator,name=iPhone 18 Pro' CODE_SIGNING_ALLOWED=NO`.
 
 ## How it works
 
