@@ -16,7 +16,7 @@ struct HistoryView: View {
                 WeekStrip(checkIns: [])
             } else {
                 StreakHero(checkIns: model.recentCheckIns, streak: model.onTimeStreak)
-                WeekStrip(checkIns: model.recentCheckIns)
+                WeekStrip(checkIns: model.history)
                 SectionHeader("Recent mornings")
                 RecentList(checkIns: model.recentCheckIns)
             }
@@ -91,7 +91,8 @@ private struct WeekStrip: View {
         return (0..<7).reversed().compactMap { calendar.date(byAdding: .day, value: -$0, to: today) }
     }
 
-    /// Check-ins are keyed by their morning's day, so a late one still lands on its own day.
+    /// Check-ins carry their morning's day, so a late one still lands on its own day. The day's
+    /// last one counts.
     private func checkIn(on day: Date) -> CheckIn? {
         let key = Morning.key(for: day)
         return checkIns.first { $0.morningID == key }

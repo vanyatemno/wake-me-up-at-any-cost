@@ -258,10 +258,37 @@ nonisolated struct CheckIn: Codable, Hashable, Identifiable {
     let deadline: Date
     let isTest: Bool
 
-    var id: String { morningID }
+    /// One per wake-up window. A day can have a second one, when the plan was changed to ring
+    /// again later that day.
+    var id: String { "\(morningID)|\(Int(deadline.timeIntervalSince1970))" }
+
+    /// Whether this check-in answers for `morning`: the same day, and a window that began by the
+    /// deadline that was met (or missed). One that begins later is a new alarm and must ring.
+    func covers(_ morning: Morning) -> Bool {
+        morningID == morning.id && morning.start <= deadline
+    }
+
     var wasOnTime: Bool { at <= deadline }
     /// Positive = minutes before the deadline, negative = minutes late.
     var minutesBeforeDeadline: Int { Int(deadline.timeIntervalSince(at) / 60) }
+}
+
+nonisolated extension Dictionary where Key == String, Value == CheckIn {
+    func covers(_ morning: Morning) -> Bool {
+        values.contains { $0.covers(morning) }
+    }
+
+    /// Real check-ins, newest first. Test runs don't count.
+    var history: [CheckIn] {
+        values.filter { !$0.isTest }.sorted { $0.at > $1.at }
+    }
+
+    /// The most recent days in a row on which every check-in was before the deadline.
+    var onTimeStreak: Int {
+        Set(history.prefix(while: \.wasOnTime).map(\.morningID))
+            .subtracting(history.first { !$0.wasOnTime }.map { [$0.morningID] } ?? [])
+            .count
+    }
 }
 
 // MARK: - Data passed to the alarm's Live Activity

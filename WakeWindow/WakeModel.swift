@@ -230,7 +230,7 @@ final class WakeModel {
         for morning in mornings.values where morning.isTest {
             let hasAlarms = scheduled.contains { $0.planned.morningID == morning.id }
             if let status = TestRunStatus(morning, hasAlarms: hasAlarms,
-                                          isCheckedIn: checkIns[morning.id] != nil, now: now) {
+                                          isCheckedIn: checkIns.covers(morning), now: now) {
                 return status
             }
         }
@@ -243,7 +243,7 @@ final class WakeModel {
     @discardableResult
     func completeCheckIn(for morning: Morning) -> CheckIn {
         let checkIn = CheckIn(morningID: morning.id, at: .now, deadline: morning.deadline, isTest: morning.isTest)
-        checkIns[morning.id] = checkIn
+        checkIns[checkIn.id] = checkIn
         for alarm in scheduled where alarm.planned.morningID == morning.id {
             try? AlarmManager.shared.stop(id: alarm.alarmID)
             try? AlarmManager.shared.cancel(id: alarm.alarmID)
@@ -299,7 +299,7 @@ final class WakeModel {
 
     var nextMorning: Morning? {
         mornings.values
-            .filter { !$0.isTest && checkIns[$0.id] == nil && $0.deadline > .now }
+            .filter { !$0.isTest && !checkIns.covers($0) && $0.deadline > .now }
             .min { $0.start < $1.start }
     }
 
@@ -307,7 +307,7 @@ final class WakeModel {
     /// Unlike `nextMorning`, a morning that is already ringing doesn't count, since that night is over.
     var upcomingMorning: Morning? {
         mornings.values
-            .filter { !$0.isTest && checkIns[$0.id] == nil && $0.start > .now }
+            .filter { !$0.isTest && !checkIns.covers($0) && $0.start > .now }
             .min { $0.start < $1.start }
     }
 
@@ -321,18 +321,14 @@ final class WakeModel {
     }
 
     var recentCheckIns: [CheckIn] {
-        Array(checkIns.values.filter { !$0.isTest }.sorted { $0.at > $1.at }.prefix(7))
+        Array(history.prefix(7))
     }
 
-    /// Consecutive most-recent check-ins that were before the deadline.
-    var onTimeStreak: Int {
-        var streak = 0
-        for checkIn in checkIns.values.filter({ !$0.isTest }).sorted(by: { $0.at > $1.at }) {
-            guard checkIn.wasOnTime else { break }
-            streak += 1
-        }
-        return streak
-    }
+    /// Every real check-in, newest first.
+    var history: [CheckIn] { checkIns.history }
+
+    /// Consecutive most-recent mornings with a check-in before the deadline.
+    var onTimeStreak: Int { checkIns.onTimeStreak }
 
     // MARK: - Turning the plan into AlarmKit alarms
 
@@ -385,11 +381,11 @@ final class WakeModel {
             let id = UUID()
             do {
                 _ = try await AlarmManager.shared.schedule(id: id, configuration: configuration(for: planned))
-                if checkIns[planned.morningID] != nil {
-                    // The user checked in while we were scheduling: undo.
-                    try? AlarmManager.shared.cancel(id: id)
-                } else {
+                if let morning = mornings[planned.morningID], !checkIns.covers(morning) {
                     scheduled.append(ScheduledAlarm(alarmID: id, planned: planned))
+                } else {
+                    // The user checked in (or restarted the test) while we were scheduling: undo.
+                    try? AlarmManager.shared.cancel(id: id)
                 }
             } catch {
                 let time = planned.fireDate.formatted(date: .omitted, time: .shortened)

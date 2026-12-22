@@ -10,7 +10,7 @@ nonisolated enum DueCheck {
     static func morning(in mornings: [String: Morning], checkIns: [String: CheckIn], now: Date) -> Morning? {
         mornings.values
             .filter { morning in
-                checkIns[morning.id] == nil
+                !checkIns.covers(morning)
                     && now >= opening(of: morning)
                     && now <= morning.deadline.addingTimeInterval(AlarmSync.lateCheckIn)
             }

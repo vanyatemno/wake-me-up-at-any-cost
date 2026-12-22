@@ -50,7 +50,7 @@ nonisolated enum AlarmSync {
         // Every alarm that may still ring. An alarm that's due any second belongs here too, or
         // opening the app right before it would cancel it.
         var desired: [String: PlannedAlarm] = [:]
-        for morning in mornings.values where checkIns[morning.id] == nil {
+        for morning in mornings.values where !checkIns.covers(morning) {
             for planned in morning.alarms where planned.fireDate > now.addingTimeInterval(-ringingSlack) {
                 desired[planned.key] = planned
             }

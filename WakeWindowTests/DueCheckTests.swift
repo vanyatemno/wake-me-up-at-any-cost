@@ -27,7 +27,7 @@ struct DueCheckTests {
     }
 
     @Test func aSolvedMorningIsNotDue() {
-        let solved = [morning.id: F.checkIn(morning, at: F.time(22, 7, 5))]
+        let solved = F.solved(F.checkIn(morning, at: F.time(22, 7, 5)))
         #expect(due(morning, checkIns: solved, at: F.time(22, 7, 10)) == nil)
     }
 }

@@ -34,6 +34,10 @@ enum Fixture {
         CheckIn(morningID: morning.id, at: date, deadline: morning.deadline, isTest: morning.isTest)
     }
 
+    static func solved(_ checkIns: CheckIn...) -> [String: CheckIn] {
+        Dictionary(uniqueKeysWithValues: checkIns.map { ($0.id, $0) })
+    }
+
     /// Every alarm of the mornings, as if each had been scheduled.
     static func scheduled(_ mornings: Morning...) -> [ScheduledAlarm] {
         mornings.flatMap(\.alarms).map { ScheduledAlarm(alarmID: UUID(), planned: $0) }

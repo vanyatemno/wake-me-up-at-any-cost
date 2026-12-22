@@ -78,7 +78,7 @@ struct AlarmSyncTests {
         let morning = F.morning(22)
         let alarms = F.scheduled(morning)
         let changes = AlarmSync.changes(mornings: F.byID(morning),
-                                        checkIns: [morning.id: F.checkIn(morning, at: F.time(22, 7, 2))],
+                                        checkIns: F.solved(F.checkIn(morning, at: F.time(22, 7, 2))),
                                         scheduled: alarms, live: F.live(alarms), now: F.time(22, 7, 2))
         #expect(changes.add.isEmpty && changes.kept.isEmpty)
         #expect(changes.cancel.count == alarms.count)
@@ -99,5 +99,13 @@ struct AlarmSyncTests {
         let changes = AlarmSync.changes(mornings: F.byID(morning), checkIns: [:], scheduled: [], live: [],
                                         now: F.time(22, 7, 24, 56))
         #expect(changes.add.map(\.fireDate) == [F.time(22, 7, 30)])
+    }
+
+    @Test func aNewAlarmLaterOnACheckedInDayRings() {
+        let early = F.solved(F.checkIn(F.morning(22), at: F.time(22, 6, 40)))
+        let later = F.morning(22, plan: F.plan(hour: 9))
+        let changes = AlarmSync.changes(mornings: F.byID(later), checkIns: early, scheduled: [], live: [],
+                                        now: F.time(22, 6, 41))
+        #expect(changes.add == later.alarms)
     }
 }
