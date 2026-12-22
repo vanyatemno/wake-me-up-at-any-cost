@@ -252,6 +252,9 @@ final class WakeModel {
 
     private func handleAlarmUpdates(_ alarms: [Alarm]) {
         let alertingIDs = Set(alarms.filter { $0.state == .alerting }.map(\.id))
+        for id in AlarmSync.superseded(scheduled: scheduled, alerting: alertingIDs) {
+            try? AlarmManager.shared.stop(id: id)
+        }
         if let ringing = scheduled.first(where: { alertingIDs.contains($0.alarmID) }) {
             // An alarm is ringing right now: the wake-up check must not stay hidden.
             if postponedMorningID == ringing.planned.morningID { postponedMorningID = nil }

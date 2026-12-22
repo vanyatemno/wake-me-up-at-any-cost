@@ -208,6 +208,16 @@ nonisolated enum AlarmSync {
         }
     }
 
+    /// The ringing alarms to stop because a later one rings by now. An alarm nobody touches keeps
+    /// ringing, and AlarmKit doesn't let the next one take over: the "deadline" alarm would wait
+    /// silently behind the first.
+    static func superseded(scheduled: [ScheduledAlarm], alerting: Set<UUID>) -> [UUID] {
+        scheduled.filter { alerting.contains($0.alarmID) }
+            .sorted { $0.planned.fireDate < $1.planned.fireDate }
+            .dropLast()
+            .map(\.alarmID)
+    }
+
     /// Carries `changes` out. The new alarms are set before the old ones are cancelled: if iOS
     /// suspends the app halfway, there are alarms too many until the next sync, not too few.
     /// When AlarmKit has no room for both (`isFull`), the old ones go first after all.

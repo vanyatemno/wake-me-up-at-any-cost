@@ -304,4 +304,14 @@ struct AlarmSyncTests {
         #expect(AlarmSync.shortfalls(mornings: Fixture.byID(morning), checkIns: [:], scheduled: rest,
                                      now: Fixture.time(23, 7, 12)).isEmpty)
     }
+
+    // MARK: - Several alarms ringing
+
+    @Test func onlyTheLatestRingingAlarmGoesOn() {
+        let alarms = Fixture.scheduled(Fixture.morning(22))
+        #expect(AlarmSync.superseded(scheduled: alarms.reversed(), alerting: [alarms[0].alarmID, alarms[1].alarmID, alarms[2].alarmID])
+                == [alarms[0].alarmID, alarms[1].alarmID])
+        #expect(AlarmSync.superseded(scheduled: alarms, alerting: [alarms[1].alarmID]).isEmpty)
+        #expect(AlarmSync.superseded(scheduled: alarms, alerting: []).isEmpty)
+    }
 }
