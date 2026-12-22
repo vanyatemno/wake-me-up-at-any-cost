@@ -1,0 +1,51 @@
+import Foundation
+import Testing
+@testable import WakeWindow
+
+/// One-day moves through the model. AlarmKit isn't allowed in the test host, so no alarm is set.
+@MainActor
+struct MoveTests {
+    /// A model with one morning, starting this many minutes from now, on a whole minute.
+    static func model(startingInMinutes minutes: Double) throws -> (model: WakeModel, morning: Morning) {
+        let start = Date(timeIntervalSince1970: (Date.now.timeIntervalSince1970 / 60).rounded(.down) * 60 + minutes * 60)
+        let morning = Morning(id: Morning.key(for: start), start: start, deadline: start.addingTimeInterval(30 * 60),
+                              fireDates: (0...6).map { start.addingTimeInterval(Double($0) * 5 * 60) }, isTest: false)
+        let storage = try StorageTests.temporary()
+        storage.save(Fixture.plan(), key: "plan")
+        storage.save(BannerSettings(isEnabled: false), key: "banner")   // or it asks to allow notifications
+        storage.save([morning.id: morning], key: "mornings")
+        return (WakeModel(storage: storage), morning)
+    }
+
+    @Test func movingShiftsTheWholeWindow() {
+        let morning = Fixture.morning(22)
+        #expect(morning.moved(byMinutes: 45) == Fixture.morning(22, shifts: ["2026-12-22": 45]))
+        #expect(morning.moved(byMinutes: 45).moved(byMinutes: -45) == morning)
+    }
+
+    /// "Sleep 6 h" tapped twice, five hours before the alarm: the second tap finds the six hours
+    /// already there.
+    @Test func aSecondTapDoesNotMoveTheMorningAgain() async throws {
+        let (model, morning) = try Self.model(startingInMinutes: 5 * 60)
+        let taps = (0..<2).map { _ in
+            Task {
+                guard let morning = model.upcomingMorning else { return }
+                await model.applyMove(.minimumSleep, to: morning)
+            }
+        }
+        for tap in taps { await tap.value }
+
+        let moved = try #require(model.upcomingMorning)
+        #expect((60...65).contains(moved.start.timeIntervalSince(morning.start) / 60))
+        #expect(model.shifts[morning.id] == Int(moved.start.timeIntervalSince(morning.start) / 60))
+    }
+
+    @Test func undoPutsTheMorningBack() async throws {
+        let (model, morning) = try Self.model(startingInMinutes: 5 * 60)
+        await model.applyMove(.later(minutes: 30), to: morning)
+        #expect(model.upcomingMorning?.start == morning.start.addingTimeInterval(30 * 60))
+        await model.resetMove(for: morning.id)
+        #expect(model.upcomingMorning?.start == morning.start)
+        #expect(model.shifts.isEmpty)
+    }
+}

@@ -185,6 +185,11 @@ final class SleepBanner {
         await Self.removeNotifications([SleepBannerIDs.notification(for: morningID)], delivered: true)
     }
 
+    /// After a move: a below-minimum notification that was already shown names the old alarm time.
+    func removeShownNotification(for morningID: String) async {
+        await Self.removeNotifications([SleepBannerIDs.notification(for: morningID)], pending: false, delivered: true)
+    }
+
     /// While the app runs, refresh at the next phase boundary. iOS suspends the app soon after it
     /// leaves the screen, so this mostly helps while the app is open. The stale date, the
     /// notification and the background refresh cover the rest.
@@ -410,10 +415,10 @@ final class SleepBanner {
     /// Removing notifications is a synchronous round trip to the notification daemon, which can
     /// take seconds (over a minute right after a Simulator reboot). So it runs off the main
     /// thread, and is awaited so it can't land after a later `add` of the same identifier.
-    private static func removeNotifications(_ ids: [String], delivered: Bool) async {
+    private static func removeNotifications(_ ids: [String], pending: Bool = true, delivered: Bool) async {
         await Task.detached(priority: .userInitiated) {
             let center = UNUserNotificationCenter.current()
-            center.removePendingNotificationRequests(withIdentifiers: ids)
+            if pending { center.removePendingNotificationRequests(withIdentifiers: ids) }
             if delivered { center.removeDeliveredNotifications(withIdentifiers: ids) }
         }.value
     }

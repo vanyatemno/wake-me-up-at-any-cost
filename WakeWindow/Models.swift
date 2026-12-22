@@ -230,6 +230,15 @@ nonisolated struct Morning: Codable, Hashable, Identifiable {
     var alarmOffsets: [Int] { fireDates.map { Int(($0.timeIntervalSince(start) / 60).rounded()) } }
     var windowMinutes: Int { Int((deadline.timeIntervalSince(start) / 60).rounded()) }
 
+    /// The whole window this much later. Its alarms count as set all along: the sync that follows
+    /// a move only changes their times.
+    func moved(byMinutes minutes: Int) -> Morning {
+        let seconds = Double(minutes) * 60
+        return Morning(id: id, start: start.addingTimeInterval(seconds), deadline: deadline.addingTimeInterval(seconds),
+                       fireDates: fireDates.map { $0.addingTimeInterval(seconds) }, isTest: isTest,
+                       armedAt: armedAt, utcOffset: utcOffset)
+    }
+
     /// Every alarm of the chain, first to last.
     var alarms: [PlannedAlarm] {
         fireDates.enumerated().map { index, date in

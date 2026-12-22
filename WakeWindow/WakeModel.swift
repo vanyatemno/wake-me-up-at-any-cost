@@ -648,7 +648,10 @@ final class WakeModel {
         return plannedStart(of: morning).addingTimeInterval(Double(minutes) * 60)
     }
 
-    private func applyMove(_ move: MorningMove, to morning: Morning) async {
+    /// The move and the morning's times change together, before anything is awaited: a second tap
+    /// on the button must find the morning already moved. Internal for the tests, where alarms
+    /// aren't allowed and the public ways in do nothing.
+    func applyMove(_ move: MorningMove, to morning: Morning) async {
         let now = Date.now
         let current = shifts[morning.id] ?? 0
         let planned = plannedStart(of: morning)
@@ -674,9 +677,12 @@ final class WakeModel {
             guard minutes != current else { return }
             shifts[morning.id] = minutes == 0 ? nil : minutes
             storage.save(shifts, key: Keys.shifts)
-            // The notification still names the old alarm time.
-            await sleepBanner.removeNotifications(for: morning.id)
+            mornings[morning.id] = morning.moved(byMinutes: minutes - current)
+            save()
+            // The alarms first: removing a notification can take seconds, and the phone may be
+            // locked by then. The sync also replaces the night's notification if it's still waiting.
             await syncAlarms()
+            await sleepBanner.removeShownNotification(for: morning.id)
         }
     }
 
