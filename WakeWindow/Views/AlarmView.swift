@@ -26,8 +26,8 @@ struct AlarmView: View {
                 .toggleStyle(ClassicToggleStyle())
             }
 
-            if let problem = model.plan.problem {
-                NoticeRow(text: problem, tint: Theme.warning)
+            if let notice = model.plan.notice(ringing: model.ringingPlan) {
+                NoticeRow(text: notice, tint: Theme.warning)
             }
 
             HStack(spacing: 12) {
@@ -70,7 +70,8 @@ struct AlarmView: View {
     }
 
     private var alarmCountText: String {
-        let count = model.plan.alarmOffsets.count
+        guard model.ringingPlan.problem == nil else { return "Nothing will ring" }
+        let count = model.ringingPlan.alarmOffsets.count
         return count == 1 ? "1 alarm" : "\(count) alarms"
     }
 
@@ -189,8 +190,8 @@ private struct TimePickerSheet: View {
                     if model.plan.problem == nil {
                         WindowTimeline(offsets: model.plan.alarmOffsets, windowMinutes: model.plan.windowMinutes,
                                        start: model.plan.startToday)
-                    } else if let problem = model.plan.problem {
-                        Text(problem)
+                    } else if let notice = model.plan.notice(ringing: model.ringingPlan) {
+                        Text(notice)
                             .font(.footnote)
                             .foregroundStyle(Theme.warning)
                             .fixedSize(horizontal: false, vertical: true)

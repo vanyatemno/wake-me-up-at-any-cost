@@ -14,6 +14,7 @@ final class WakeModel {
         didSet {
             guard isLoaded, plan != oldValue else { return }
             storage.save(plan, key: Keys.plan)
+            rememberValidTimes()
             keepShifts(shiftsKept(from: oldValue))
             scheduleSync()
         }
@@ -50,6 +51,12 @@ final class WakeModel {
             storage.save(wakeCheck, key: Keys.wakeCheck)
         }
     }
+
+    /// The last plan whose times could be set. Its times stay in use while `plan`'s can't be.
+    private var lastValidPlan: WakePlan?
+
+    /// The plan that really rings.
+    var ringingPlan: WakePlan { plan.ringing(fallback: lastValidPlan) }
 
     /// The morning the wake-up check is shown for (full-screen). Set to nil to close it.
     var activeChallenge: Morning?
@@ -99,6 +106,7 @@ final class WakeModel {
         static let banner = "banner"
         static let shifts = "shifts"
         static let wakeCheck = "wakeCheck"
+        static let lastValidPlan = "lastValidPlan"
         static let all = [plan, mornings, scheduled, checkIns, sleepGoal, banner, shifts, wakeCheck]
     }
 
@@ -133,6 +141,8 @@ final class WakeModel {
             plan = .unsaved(hasOtherData: Keys.all.contains(where: storage.hasValue))
             storage.save(plan, key: Keys.plan)
         }
+        lastValidPlan = storage.load(WakePlan.self, key: Keys.lastValidPlan)
+        rememberValidTimes()
         sleepGoal = storage.load(SleepGoal.self, key: Keys.sleepGoal) ?? SleepGoal()
         banner = storage.load(BannerSettings.self, key: Keys.banner) ?? BannerSettings()
         wakeCheck = storage.load(WakeCheckSettings.self, key: Keys.wakeCheck) ?? WakeCheckSettings()
@@ -142,6 +152,12 @@ final class WakeModel {
         checkIns = storage.load([String: CheckIn].self, key: Keys.checkIns) ?? [:]
         isLoaded = true
         mornings = AlarmSync.armedBeforeUpdate(mornings, scheduled: scheduled, now: .now)
+    }
+
+    private func rememberValidTimes() {
+        guard plan.hasValidTimes, plan != lastValidPlan else { return }
+        lastValidPlan = plan
+        storage.save(plan, key: Keys.lastValidPlan)
     }
 
     // MARK: - App lifecycle
@@ -386,7 +402,7 @@ final class WakeModel {
         lastError = nil
 
         // 1. Which mornings matter now, and what AlarmKit should ring for them.
-        mornings = AlarmSync.mornings(plan: plan, shifts: shifts, stored: mornings, checkIns: checkIns,
+        mornings = AlarmSync.mornings(plan: ringingPlan, shifts: shifts, stored: mornings, checkIns: checkIns,
                                       limit: morningsAhead + 1, now: now)
         pruneShifts(relevantIDs: Set(mornings.values.filter { !$0.isTest }.map(\.id)), now: now)
 
@@ -568,7 +584,7 @@ final class WakeModel {
     /// they're switched back on.
     private func pruneShifts(relevantIDs: Set<String>, now: Date) {
         let kept: [String: Int]
-        if plan.isEnabled, plan.problem == nil {
+        if ringingPlan.isEnabled, ringingPlan.problem == nil {
             kept = shifts.filter { relevantIDs.contains($0.key) }
         } else {
             let today = Morning.key(for: now)
@@ -632,7 +648,7 @@ final class WakeModel {
 
     /// Shows a demo banner that runs through every phase in 3 minutes. Real alarms aren't touched.
     func startBannerPreview() async {
-        await sleepBanner.startPreview(goal: sleepGoal, windowMinutes: plan.windowMinutes)
+        await sleepBanner.startPreview(goal: sleepGoal, windowMinutes: ringingPlan.windowMinutes)
     }
 
     func endBannerPreview() async {

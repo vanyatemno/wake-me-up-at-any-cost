@@ -120,7 +120,7 @@ private struct NextAlarmCard: View {
             }
 
             if isActive {
-                WindowTimeline(offsets: model.plan.alarmOffsets, windowMinutes: model.plan.windowMinutes,
+                WindowTimeline(offsets: model.ringingPlan.alarmOffsets, windowMinutes: model.ringingPlan.windowMinutes,
                                start: start)
                     .padding(.top, 4)
             }
@@ -138,13 +138,13 @@ private struct NextAlarmCard: View {
     }
 
     private var isActive: Bool {
-        model.plan.isEnabled && model.plan.problem == nil
+        model.plan.isEnabled && model.ringingPlan.problem == nil
     }
 
     /// "Tomorrow · 7 alarms", or why nothing will ring.
     private var status: (text: String, isProblem: Bool) {
         if !model.plan.isEnabled { return ("Alarms are off", false) }
-        if let problem = model.plan.problem { return (problem, true) }
+        if let notice = model.plan.notice(ringing: model.ringingPlan) { return (notice, true) }
         let count = model.plan.alarmOffsets.count
         let alarms = count == 1 ? "1 alarm" : "\(count) alarms"
         if model.authorization == .denied { return ("Nothing will ring until alarms are allowed", true) }

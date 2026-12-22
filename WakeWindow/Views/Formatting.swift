@@ -37,6 +37,15 @@ nonisolated extension WakePlan {
         startToday.addingTimeInterval(Double(windowMinutes) * 60)
     }
 
+    /// What's wrong with the plan and what that means for the alarms, or nil when it's fine.
+    /// `ringing` is the plan that rings meanwhile.
+    func notice(ringing: WakePlan) -> String? {
+        guard let problem else { return nil }
+        guard isEnabled else { return problem }
+        if ringing.problem != nil { return "\(problem) Nothing will ring until then." }
+        return "\(problem) Until then, your last alarms stay set: \(ringing.startToday.timeText) to \(ringing.deadlineToday.timeText), every \(ringing.intervalMinutes) min."
+    }
+
     /// "Weekdays", "Every day", "Weekends", or how many days.
     var daysText: String {
         switch weekdays {

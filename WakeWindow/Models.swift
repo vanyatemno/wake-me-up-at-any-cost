@@ -40,6 +40,18 @@ nonisolated struct WakePlan: Codable, Equatable {
         return offsets
     }
 
+    /// Whether the window and the interval give a chain of alarms that can be set.
+    var hasValidTimes: Bool { isWindowValid && alarmOffsets.count <= Self.maxAlarmsPerMorning }
+
+    /// The plan that really rings. Times that can't be set don't take the alarms away: the last
+    /// ones that could (`fallback`) stay, on this plan's days and with its switch.
+    func ringing(fallback: WakePlan?) -> WakePlan {
+        guard !hasValidTimes, var ringing = fallback else { return self }
+        ringing.isEnabled = isEnabled
+        ringing.weekdays = weekdays
+        return ringing
+    }
+
     var problem: String? {
         if !isWindowValid {
             return "The deadline must be between 5 minutes and 3 hours after the wake-up time."
