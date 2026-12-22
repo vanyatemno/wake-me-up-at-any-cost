@@ -62,6 +62,17 @@ struct CheckScreenTests {
         #expect(model.challengeSession == first + 1)
     }
 
+    /// Left open with two problems solved. Its hour is over when a second window that day rings.
+    @Test func aSecondWindowStartsFromItsFirstProblem() throws {
+        let second = Self.morning("today", startedMinutesAgo: 1)
+        let model = try Self.model(second)
+        model.activeChallenge = Self.morning("today", startedMinutesAgo: 106)
+        let session = model.challengeSession
+        model.imUpTapped()
+        #expect(model.activeChallenge?.deadline == second.deadline)
+        #expect(model.challengeSession == session + 1)
+    }
+
     @Test func aCheckWhoseTimeIsOverCloses() async throws {
         let model = try Self.model(Self.morning("yesterday", startedMinutesAgo: 24 * 60))
         model.activeChallenge = Self.morning("yesterday", startedMinutesAgo: 24 * 60)

@@ -31,6 +31,13 @@ nonisolated enum DueCheck {
         return current.flatMap { isDue($0, checkIns: checkIns, now: now) ? $0 : nil }
     }
 
+    /// Whether `next` is the check that's open with new times, so its progress stays. Once the time
+    /// for `open` is over, the same day means a later window, with a check of its own.
+    static func continues(_ open: Morning, as next: Morning, checkIns: [String: CheckIn], now: Date) -> Bool {
+        next.id == open.id && !checkIns.solves(open)
+            && now <= open.deadline.addingTimeInterval(AlarmSync.lateCheckIn)
+    }
+
     /// The morning that still needs a check-in, if we're inside its window. When there are several,
     /// a real one goes before a test run, then the one that rang last: that's what's ringing now.
     static func morning(in mornings: [String: Morning], checkIns: [String: CheckIn], now: Date) -> Morning? {

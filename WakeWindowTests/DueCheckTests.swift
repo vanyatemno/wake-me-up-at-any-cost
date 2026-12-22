@@ -106,6 +106,18 @@ struct DueCheckTests {
                               now: F.time(22, 7, 45)) == morning)
     }
 
+    @Test func onlyAMovedCheckKeepsItsProgress() {
+        func continues(as next: Morning, checkIns: [String: CheckIn] = [:], at now: Date) -> Bool {
+            DueCheck.continues(morning, as: next, checkIns: checkIns, now: now)
+        }
+        #expect(continues(as: F.morning(22, shifts: ["2026-12-22": 15]), at: F.time(22, 6, 50)))
+        // 08:45 rings with the 07:00 check still open. That one could be solved until 08:30.
+        let second = F.morning(22, plan: F.plan(hour: 8, minute: 45), armedAt: F.time(22, 7, 40))
+        #expect(!continues(as: second, at: F.time(22, 8, 45)))
+        #expect(!continues(as: second, checkIns: F.solved(F.checkIn(morning, at: F.time(22, 7, 45))), at: F.time(22, 8, 20)))
+        #expect(!continues(as: F.morning(23), at: F.time(22, 8, 0)))
+    }
+
     // MARK: - Several due at once
 
     /// A window of 07:00 to 07:30 whose check was put off, and one from 08:00 set after it.

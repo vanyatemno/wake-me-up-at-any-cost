@@ -410,11 +410,12 @@ final class WakeModel {
     /// Opens the check that's due, and closes or replaces one whose time is over.
     private func updateChallenge(replacingSolved: Bool = false) {
         guard !isPreviewingChallenge else { return }
+        let now = Date.now
         let next = DueCheck.next(open: activeChallenge, postponedID: postponedMorningID,
-                                 replacingSolved: replacingSolved, in: mornings, checkIns: checkIns, now: .now)
+                                 replacingSolved: replacingSolved, in: mornings, checkIns: checkIns, now: now)
         guard next != activeChallenge else { return }
-        if let next, let open = activeChallenge, next.id == open.id, !checkIns.solves(open) {
-            activeChallenge = next   // the same check with new times: its progress stays
+        if let next, let open = activeChallenge, DueCheck.continues(open, as: next, checkIns: checkIns, now: now) {
+            activeChallenge = next
         } else {
             showChallenge(next)
         }
