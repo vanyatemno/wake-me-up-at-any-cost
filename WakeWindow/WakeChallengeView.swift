@@ -170,7 +170,7 @@ struct WakeChallengeView: View {
     /// The keypad: a wrong answer counts only once it has as many digits as the right one.
     private func check(_ text: String) {
         let expected = problems[step].answer
-        guard let value = Int(text) else { return }
+        guard let value = MathProblem.number(from: text) else { return }
         if value == expected {
             advance()
         } else if text.count >= String(expected).count {
@@ -243,6 +243,14 @@ struct WakeChallengeView: View {
 nonisolated struct MathProblem {
     let text: String
     let answer: Int
+
+    /// The number in a typed answer. The number pad types the digits of the phone's language
+    /// ("٩٦" is 96), which `Int` doesn't read. Nil when it's not all digits.
+    static func number(from text: String) -> Int? {
+        let digits = text.map(\.wholeNumberValue)
+        guard !digits.isEmpty, digits.count <= 9, digits.allSatisfy({ (0...9).contains($0 ?? -1) }) else { return nil }
+        return digits.reduce(0) { $0 * 10 + ($1 ?? 0) }
+    }
 
     /// The keypad's problems: answers up to 118.
     static func random() -> MathProblem {

@@ -91,4 +91,20 @@ struct MathProblemTests {
     private static func operators(in text: String) -> [String] {
         text.split(separator: " ").enumerated().filter { !$0.offset.isMultiple(of: 2) }.map { String($0.element) }
     }
+
+    // MARK: - Typed answers
+
+    @Test func digitsOfAnyLanguageAreRead() {
+        #expect(MathProblem.number(from: "96") == 96)
+        #expect(MathProblem.number(from: "٩٦") == 96)   // Arabic
+        #expect(MathProblem.number(from: "۹۶") == 96)   // Persian
+        #expect(MathProblem.number(from: "९६") == 96)   // Hindi
+        #expect(MathProblem.number(from: "0118") == 118)
+    }
+
+    @Test func onlyDigitsAreANumber() {
+        for text in ["", "-", "9a", "9 6", "1.5", "½", "十", "1234567890"] {
+            #expect(MathProblem.number(from: text) == nil, "\(text)")
+        }
+    }
 }
