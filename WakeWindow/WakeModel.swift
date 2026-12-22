@@ -14,8 +14,10 @@ final class WakeModel {
         didSet {
             guard isLoaded, plan != oldValue else { return }
             storage.save(plan, key: Keys.plan)
+            // First, since `rememberValidTimes` replaces the times that rang until now.
+            let oldRingingPlan = oldValue.ringing(fallback: lastValidPlan)
             rememberValidTimes()
-            keepShifts(shiftsKept(from: oldValue))
+            keepShifts(shiftsKept(from: oldRingingPlan))
             scheduleSync()
         }
     }
@@ -730,12 +732,14 @@ final class WakeModel {
     }
 
     /// The moves that are left after a change of plan. Another wake-up time drops them, but turning
-    /// the wheel away and back again, before leaving the app, changes nothing.
+    /// the wheel away and back again, before leaving the app, changes nothing. What counts is the
+    /// time that rings, which moves are counted from: it differs from the one picked while the
+    /// plan's times can't be set.
     private func shiftsKept(from old: WakePlan) -> [String: Int] {
-        let kept = MorningShift.kept(shifts, from: old, to: plan)
+        let kept = MorningShift.kept(shifts, from: old, to: ringingPlan)
         if kept != shifts { droppedShifts = (old, shifts, movedAt) }
         guard kept.isEmpty, let droppedShifts else { return kept }
-        let restored = MorningShift.kept(droppedShifts.shifts, from: droppedShifts.plan, to: plan)
+        let restored = MorningShift.kept(droppedShifts.shifts, from: droppedShifts.plan, to: ringingPlan)
         if !restored.isEmpty {
             movedAt = droppedShifts.movedAt
             self.droppedShifts = nil   // only once: undoing the move now is final

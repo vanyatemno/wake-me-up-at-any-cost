@@ -85,4 +85,33 @@ struct MoveTests {
         model.plan.wakeHour = Fixture.plan().wakeHour
         #expect(model.shifts.isEmpty)
     }
+
+    // MARK: While the times can't be set
+
+    /// 90 minutes, every 5: that's 19 alarms, so the old times keep ringing.
+    private static func modelWithInvalidTimes() throws -> (model: WakeModel, morning: Morning) {
+        let (model, morning) = try model(startingInMinutes: 5 * 60)
+        model.plan.windowMinutes = 90
+        #expect(!model.plan.hasValidTimes && model.ringingPlan.windowMinutes == 30)
+        return (model, morning)
+    }
+
+    /// "An hour later" was counted from 7:00, which still rang. It isn't an hour after 8:00.
+    @Test func aMoveGoesWhenTheTimeThatRingsChanges() async throws {
+        let (model, morning) = try Self.modelWithInvalidTimes()
+        model.plan.wakeHour = 8
+        await model.applyMove(.later(minutes: 60), to: morning)
+        #expect(model.shifts[morning.id] == 60)
+        model.plan.intervalMinutes = 10   // 10 alarms: now 8:00 rings
+        #expect(model.ringingPlan.wakeHour == 8)
+        #expect(model.shifts.isEmpty)
+    }
+
+    @Test func aMoveStaysWhileTheOldTimeStillRings() async throws {
+        let (model, morning) = try Self.modelWithInvalidTimes()
+        await model.applyMove(.later(minutes: 60), to: morning)
+        model.plan.wakeHour = 8
+        #expect(model.ringingPlan.wakeHour == 7)
+        #expect(model.shifts[morning.id] == 60)
+    }
 }
