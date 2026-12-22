@@ -66,6 +66,8 @@ final class WakeModel {
     private(set) var checkIns: [String: CheckIn]
     private(set) var authorization: AlarmManager.AuthorizationState
     private(set) var lastError: String?
+    /// The mornings with fewer alarms than they should have, as of the last sync.
+    private(set) var shortfalls: [String: AlarmSync.Shortfall] = [:]
 
     /// One-day moves: morning id → minutes later than planned (0…180). Kept on their own key,
     /// never inside `Morning` or `WakePlan`, and dropped once their morning is over.
@@ -450,6 +452,7 @@ final class WakeModel {
         if let (planned, error) = failed.last {
             lastError = "Couldn't schedule the \(timeText(planned.fireDate)) alarm: \(error.localizedDescription)"
         }
+        shortfalls = AlarmSync.shortfalls(mornings: mornings, checkIns: checkIns, scheduled: scheduled, now: .now)
     }
 
     /// Sets one alarm and saves it right away, in case iOS stops the app during the sync.

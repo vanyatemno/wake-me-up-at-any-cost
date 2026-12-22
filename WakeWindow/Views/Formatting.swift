@@ -25,6 +25,14 @@ nonisolated extension Date {
     }
 }
 
+nonisolated extension AlarmSync.Shortfall {
+    /// "Only 5 of 7 alarms could be set"
+    var text: String {
+        if set == 0 { return expected == 1 ? "The alarm couldn't be set" : "None of the \(expected) alarms could be set" }
+        return "Only \(set) of \(expected) alarms could be set"
+    }
+}
+
 nonisolated extension WakePlan {
     /// The plan's first alarm, as a time on today's date. For showing and editing the plan's
     /// times; the real mornings come from `mornings(endingAfter:…)`.

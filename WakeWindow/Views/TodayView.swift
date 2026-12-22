@@ -120,7 +120,8 @@ private struct NextAlarmCard: View {
             }
 
             if isActive {
-                WindowTimeline(offsets: model.ringingPlan.alarmOffsets, windowMinutes: model.ringingPlan.windowMinutes,
+                WindowTimeline(offsets: morning?.alarmOffsets ?? model.ringingPlan.alarmOffsets,
+                               windowMinutes: morning?.windowMinutes ?? model.ringingPlan.windowMinutes,
                                start: start)
                     .padding(.top, 4)
             }
@@ -148,7 +149,12 @@ private struct NextAlarmCard: View {
         let count = model.plan.alarmOffsets.count
         let alarms = count == 1 ? "1 alarm" : "\(count) alarms"
         if model.authorization == .denied { return ("Nothing will ring until alarms are allowed", true) }
-        if let next = nextMorning { return ("\(next.start.relativeDayText) · \(alarms)", false) }
+        if let next = nextMorning {
+            if let shortfall = model.shortfalls[next.id] {
+                return ("\(next.start.relativeDayText) · \(shortfall.text)", true)
+            }
+            return ("\(next.start.relativeDayText) · \(alarms)", false)
+        }
         return ("\(alarms) each morning · \(model.plan.daysText)", false)
     }
 }

@@ -276,4 +276,32 @@ struct AlarmSyncTests {
         await model.finishWaitingSync()
         #expect(!model.isSyncWaiting)
     }
+
+    // MARK: - Missing alarms
+
+    @Test func alarmsThatCouldNotBeSetAreCounted() {
+        let morning = Fixture.morning(23)
+        let some = Array(Fixture.scheduled(morning).prefix(5))
+        #expect(AlarmSync.shortfalls(mornings: Fixture.byID(morning), checkIns: [:], scheduled: some,
+                                     now: Fixture.time(22, 20, 0))
+                == [morning.id: AlarmSync.Shortfall(set: 5, expected: 7)])
+    }
+
+    @Test func aCompleteOrSolvedMorningMissesNothing() {
+        let morning = Fixture.morning(23)
+        let evening = Fixture.time(22, 20, 0)
+        #expect(AlarmSync.shortfalls(mornings: Fixture.byID(morning), checkIns: [:],
+                                     scheduled: Fixture.scheduled(morning), now: evening).isEmpty)
+        let solved = Fixture.solved(Fixture.checkIn(morning, at: Fixture.time(23, 7, 1)))
+        #expect(AlarmSync.shortfalls(mornings: Fixture.byID(morning), checkIns: solved, scheduled: [],
+                                     now: Fixture.time(23, 7, 2)).isEmpty)
+    }
+
+    /// Switched on at 7:12: 7:15 to 7:30 are set, and the three before that were never possible.
+    @Test func alarmsThatAreAlreadyOverAreNotMissing() {
+        let morning = Fixture.morning(23, armedAt: Fixture.time(23, 7, 12))
+        let rest = Fixture.scheduled(morning).filter { $0.planned.fireDate > Fixture.time(23, 7, 12) }
+        #expect(AlarmSync.shortfalls(mornings: Fixture.byID(morning), checkIns: [:], scheduled: rest,
+                                     now: Fixture.time(23, 7, 12)).isEmpty)
+    }
 }

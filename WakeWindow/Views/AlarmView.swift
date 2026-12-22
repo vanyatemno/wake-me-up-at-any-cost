@@ -29,6 +29,9 @@ struct AlarmView: View {
             if let notice = model.plan.notice(ringing: model.ringingPlan) {
                 NoticeRow(text: notice, tint: Theme.warning)
             }
+            if let problem = missingAlarms {
+                NoticeRow(text: problem, tint: Theme.warning)
+            }
 
             HStack(spacing: 12) {
                 TimeTile(title: "Start waking", caption: "First alarm", time: model.plan.startToday) {
@@ -73,6 +76,14 @@ struct AlarmView: View {
         guard model.ringingPlan.problem == nil else { return "Nothing will ring" }
         let count = model.ringingPlan.alarmOffsets.count
         return count == 1 ? "1 alarm" : "\(count) alarms"
+    }
+
+    /// "Only 5 of 7 alarms could be set for tomorrow", and why.
+    private var missingAlarms: String? {
+        guard model.plan.isEnabled, model.authorization == .authorized,
+              let next = model.nextMorning, let shortfall = model.shortfalls[next.id]
+        else { return nil }
+        return ["\(shortfall.text) (\(next.start.relativeDayText)).", model.lastError].compactMap(\.self).joined(separator: " ")
     }
 
     /// Moving the start time moves the whole window; the deadline keeps its distance.

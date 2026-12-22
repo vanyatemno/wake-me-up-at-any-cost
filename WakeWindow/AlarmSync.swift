@@ -21,6 +21,12 @@ nonisolated enum AlarmSync {
         var add: [PlannedAlarm]
     }
 
+    /// A morning for which AlarmKit has fewer alarms than it should.
+    struct Shortfall: Equatable {
+        let set: Int
+        let expected: Int
+    }
+
     /// How long after its deadline a morning can still be checked in for.
     static let lateCheckIn: TimeInterval = 60 * 60
     /// An alarm due sooner than this isn't worth scheduling: it could be over before it's set.
@@ -116,6 +122,19 @@ nonisolated enum AlarmSync {
             .filter { !keptKeys.contains($0.key) && $0.fireDate > now.addingTimeInterval(shortestNotice) }
             .sorted { $0.fireDate < $1.fireDate }
         return Changes(kept: kept, cancel: cancel, add: add)
+    }
+
+    /// The mornings that still miss alarms after a sync, by id. Only alarms there was time to set
+    /// count, so switching the alarms on in the middle of the window isn't a shortfall.
+    static func shortfalls(mornings: [String: Morning], checkIns: [String: CheckIn],
+                           scheduled: [ScheduledAlarm], now: Date) -> [String: Shortfall] {
+        let keys = Set(scheduled.map(\.planned.key))
+        return mornings.compactMapValues { morning in
+            guard !checkIns.covers(morning) else { return nil }
+            let expected = morning.alarms.filter { $0.fireDate > now.addingTimeInterval(shortestNotice) }
+            let set = expected.filter { keys.contains($0.key) }
+            return set.count < expected.count ? Shortfall(set: set.count, expected: expected.count) : nil
+        }
     }
 
     /// Carries `changes` out. The new alarms are set before the old ones are cancelled: if iOS

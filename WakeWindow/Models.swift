@@ -222,6 +222,10 @@ nonisolated struct Morning: Codable, Hashable, Identifiable {
         armedAt.flatMap { armedAt in fireDates.first { $0 > armedAt } }
     }
 
+    /// Minutes after `start` at which the alarms ring, and the window's length, for the timeline.
+    var alarmOffsets: [Int] { fireDates.map { Int(($0.timeIntervalSince(start) / 60).rounded()) } }
+    var windowMinutes: Int { Int((deadline.timeIntervalSince(start) / 60).rounded()) }
+
     /// Every alarm of the chain, first to last.
     var alarms: [PlannedAlarm] {
         fireDates.enumerated().map { index, date in
