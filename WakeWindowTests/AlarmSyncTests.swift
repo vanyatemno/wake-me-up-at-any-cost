@@ -223,4 +223,57 @@ struct AlarmSyncTests {
         #expect(!AlarmSync.isUnderway(onLate, checkIns: [:], now: F.time(22, 7, 13)))
         #expect(AlarmSync.isUnderway(onLate, checkIns: [:], now: F.time(22, 7, 15)))
     }
+
+    // MARK: Carrying the changes out
+
+    private struct Full: Error {}
+    private struct Refused: Error {}
+
+    /// Runs changes against an AlarmKit with room for `room` alarms, and logs what happens to it.
+    @MainActor
+    private func carryOut(old: [ScheduledAlarm], new: Morning, room: Int = 100,
+                          refusing: Int? = nil) async -> (log: [String], failed: [PlannedAlarm]) {
+        var log: [String] = [], count = old.count
+        let changes = AlarmSync.Changes(kept: [], cancel: old.map(\.alarmID), add: new.alarms)
+        let failed = await AlarmSync.carryOut(changes) { planned in
+            if planned.index == refusing { throw Refused() }
+            guard count < room else { throw Full() }
+            count += 1
+            log.append("add")
+        } cancel: { _ in
+            count -= 1
+            log.append("cancel")
+        } isFull: { $0 is Full }
+        return (log, failed.map(\.alarm))
+    }
+
+    @Test func newAlarmsAreSetBeforeOldOnesGo() async {
+        let old = F.scheduled(F.morning(23)), new = F.morning(23, plan: F.plan(hour: 6))
+        let result = await carryOut(old: old, new: new)
+        #expect(result.log == Array(repeating: "add", count: 7) + Array(repeating: "cancel", count: 7))
+        #expect(result.failed.isEmpty)
+    }
+
+    @Test func oldAlarmsMakeRoomWhenThereIsNoneLeft() async {
+        let old = F.scheduled(F.morning(23)), new = F.morning(23, plan: F.plan(hour: 6))
+        let result = await carryOut(old: old, new: new, room: 9)
+        #expect(result.log.prefix(2) == ["add", "add"])
+        #expect(result.log.filter { $0 == "add" }.count == 7)
+        #expect(result.log.filter { $0 == "cancel" }.count == 7)
+        #expect(result.failed.isEmpty)
+    }
+
+    @Test func oneRefusedAlarmDoesNotStopTheOthers() async {
+        let result = await carryOut(old: [], new: F.morning(23), refusing: 2)
+        #expect(result.failed.map(\.index) == [2])
+        #expect(result.log.count == 6)
+    }
+
+    @Test @MainActor func leavingTheAppSyncsAnEditRightAway() async throws {
+        let model = WakeModel(storage: try StorageTests.temporary())
+        model.plan.wakeHour = 6
+        #expect(model.isSyncWaiting)
+        await model.finishWaitingSync()
+        #expect(!model.isSyncWaiting)
+    }
 }

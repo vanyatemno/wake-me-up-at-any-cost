@@ -34,7 +34,7 @@ struct MorningShiftTests {
     }
 
     /// Every stop of the wheel changes the plan.
-    @Test @MainActor func turningTheWheelBackKeepsTheMoves() async throws {
+    @Test @MainActor func turningTheWheelBackKeepsTheMoves() throws {
         let storage = try StorageTests.temporary(), moved = ["2026-12-23": 60]
         storage.save(F.plan(), key: "plan")
         storage.save(moved, key: "shifts")
@@ -49,7 +49,7 @@ struct MorningShiftTests {
 
         // Another visit: the move was dropped long ago.
         model.plan.wakeHour = 8
-        await model.appEnteredBackground()
+        model.appEnteredBackground()
         model.plan.wakeHour = 7
         #expect(model.shifts.isEmpty)
     }

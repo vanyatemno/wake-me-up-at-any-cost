@@ -27,6 +27,7 @@ Three targets: the app (`WakeWindow`), a widget extension (`WakeWindowWidgetsExt
 | `WakeWindow/Storage.swift` | Saves the state as JSON files that can be read even before the first unlock after a restart |
 | `WakeWindow/AlarmSync.swift` | Pure logic: which mornings matter now, and which alarms a sync adds and cancels |
 | `WakeWindow/DueCheck.swift` | Pure logic: which morning needs the wake-up check |
+| `WakeWindow/ExtraTime.swift` | Asks iOS for time to finish setting the alarms after the app leaves the screen |
 | `WakeWindow/WakeModel.swift` | Turns the plan into AlarmKit alarms, cancels them after a check-in, moves one morning, feeds the banner |
 | `WakeWindow/SleepBanner.swift` | The banner's controller: starts, updates and ends the Live Activity, schedules the notification and the background refresh, runs the 3-minute preview |
 | `WakeWindow/Design/DesignSystem.swift` | The iOS 15 look: colors and sizes (`Theme`), the page layout with its large title, cards, buttons, and the classic switch, segmented control and stepper |
@@ -134,7 +135,7 @@ GitHub Actions (`.github/workflows/ci.yml`) builds the app and the widget extens
 
 ## How it works
 
-- Every time the app opens, `WakeModel.syncAlarms()` keeps the **next 3 mornings** scheduled as fixed-date AlarmKit alarms. It cancels alarms that no longer match your plan and adds the missing ones.
+- Every time the app opens, `WakeModel.syncAlarms()` keeps the **next 3 mornings** scheduled as fixed-date AlarmKit alarms. It adds the missing ones, then cancels alarms that no longer match your plan. An edit is synced after a moment, or right away when the app leaves the screen.
 - Each morning is a chain: `start, start + interval, …, deadline` (at most 15 alarms). Times that can't be set (too many alarms, a deadline before the start) leave the last alarms that could in place, and the app says so.
 - Once a morning's first alarm has rung, that morning keeps its times until the check is solved or its hour of late check-in is over. Switching the alarms off, or changing the times or days, applies after that. A window picked for later the same day is set right away, next to the one that's ringing. Today and Alarm say so, with a **Solve the check** button.
 - Solving the check calls `completeCheckIn`, which cancels that morning's remaining alarms and saves the check-in. A check-in counts for the window it was made in: change the plan to start again after that window's deadline, and it rings the same day.

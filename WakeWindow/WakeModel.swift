@@ -88,7 +88,9 @@ final class WakeModel {
     /// False until the saved state has been read (see `loadIfNeeded`).
     @ObservationIgnored private(set) var isLoaded = false
     @ObservationIgnored private var postponedMorningID: String?
-    @ObservationIgnored private var syncTask: Task<Void, Never>?
+    @ObservationIgnored private var syncDelay: Task<Void, Never>?
+    /// An edit is waiting for its sync (see `scheduleSync`).
+    @ObservationIgnored private(set) var isSyncWaiting = false
     @ObservationIgnored private var bannerRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var updatesTask: Task<Void, Never>?
     @ObservationIgnored private let syncJob = SerialJob()
@@ -202,11 +204,26 @@ final class WakeModel {
         #endif
     }
 
-    /// Leaving the screen: post the latest banner content and ask for the next background refresh
-    /// before iOS suspends the app.
-    func appEnteredBackground() async {
+    /// Leaving the screen: finish what the last edit started, post the latest banner content and
+    /// ask for the next background refresh. iOS suspends the app within moments, so it's asked
+    /// for a little more time: changing the alarm and locking the phone must not leave the old
+    /// alarms, or only some of the new ones.
+    func appEnteredBackground() {
         droppedShifts = nil
-        await refreshBanner()
+        let extraTime = ExtraTime(for: "Finish the alarms")
+        Task {
+            await finishWaitingSync()
+            await refreshBanner()
+            extraTime.end()
+        }
+    }
+
+    /// Runs a sync that's still waiting for the edits to settle, or waits for the one running.
+    func finishWaitingSync() async {
+        guard isSyncWaiting || syncJob.isRunning else { return }
+        syncDelay?.cancel()
+        isSyncWaiting = false
+        await syncAlarms()
     }
 
     /// iOS grants this at the next phase boundary, if it can (best effort). Tops up the alarms and
@@ -374,11 +391,15 @@ final class WakeModel {
 
     /// Waits briefly so that dragging a time picker doesn't reschedule on every tick.
     func scheduleSync(after delay: Duration = .milliseconds(700)) {
-        syncTask?.cancel()
-        syncTask = Task { [weak self] in
+        syncDelay?.cancel()
+        isSyncWaiting = true
+        syncDelay = Task { [weak self] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
-            await self?.syncAlarms()
+            self?.isSyncWaiting = false
+            // In a task of its own: the next edit cancels this one, which may only stop the
+            // waiting, never a sync that's halfway through the alarms.
+            Task { await self?.syncAlarms() }
         }
     }
 
@@ -415,26 +436,33 @@ final class WakeModel {
                                         live: live.map { AlarmSync.LiveAlarm(id: $0.id, isAlerting: $0.state == .alerting) },
                                         now: now)
 
-        // 3. Cancel what no longer matches the plan, then schedule whatever is missing.
-        for id in changes.cancel { try? AlarmManager.shared.cancel(id: id) }
+        // 3. Schedule whatever is missing and cancel what no longer matches the plan.
         scheduled = changes.kept
-        for planned in changes.add {
-            let id = UUID()
-            do {
-                _ = try await AlarmManager.shared.schedule(id: id, configuration: configuration(for: planned))
-                if let morning = mornings.values.first(where: { $0.owns(planned) }), !checkIns.covers(morning) {
-                    scheduled.append(ScheduledAlarm(alarmID: id, planned: planned))
-                } else {
-                    // The user checked in (or restarted the test) while we were scheduling: undo.
-                    try? AlarmManager.shared.cancel(id: id)
-                }
-            } catch {
-                let time = planned.fireDate.formatted(date: .omitted, time: .shortened)
-                lastError = "Couldn't schedule the \(time) alarm: \(error.localizedDescription)"
-            }
-        }
         mornings = AlarmSync.armed(mornings, scheduled: scheduled, now: now)
+        save()
+        let failed = await AlarmSync.carryOut(changes) { planned in
+            try await self.schedule(planned)
+        } cancel: { id in
+            try? AlarmManager.shared.cancel(id: id)
+        } isFull: { error in
+            if case AlarmManager.AlarmError.maximumLimitReached = error { true } else { false }
+        }
+        if let (planned, error) = failed.last {
+            lastError = "Couldn't schedule the \(timeText(planned.fireDate)) alarm: \(error.localizedDescription)"
+        }
+    }
 
+    /// Sets one alarm and saves it right away, in case iOS stops the app during the sync.
+    private func schedule(_ planned: PlannedAlarm) async throws {
+        let id = UUID()
+        _ = try await AlarmManager.shared.schedule(id: id, configuration: configuration(for: planned))
+        guard let morning = mornings.values.first(where: { $0.owns(planned) }), !checkIns.covers(morning) else {
+            // The user checked in (or restarted the test) while we were scheduling: undo.
+            try? AlarmManager.shared.cancel(id: id)
+            return
+        }
+        scheduled.append(ScheduledAlarm(alarmID: id, planned: planned))
+        mornings = AlarmSync.armed(mornings, scheduled: scheduled, now: .now)
         save()
     }
 

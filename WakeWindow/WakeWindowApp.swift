@@ -17,7 +17,7 @@ struct WakeWindowApp: App {
                     case .active:
                         Task { await model.appBecameActive() }
                     case .background:
-                        Task { await model.appEnteredBackground() }
+                        model.appEnteredBackground()
                     default:
                         break
                     }

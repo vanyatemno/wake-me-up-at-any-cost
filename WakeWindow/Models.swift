@@ -339,7 +339,7 @@ nonisolated enum SharedKeys {
 /// a pass that saw its request, which matters when iOS suspends the app right after an intent.
 @MainActor
 final class SerialJob {
-    private var isRunning = false
+    private(set) var isRunning = false
     private var needsAnotherPass = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
 

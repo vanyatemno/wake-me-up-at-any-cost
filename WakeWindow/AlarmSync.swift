@@ -117,4 +117,36 @@ nonisolated enum AlarmSync {
             .sorted { $0.fireDate < $1.fireDate }
         return Changes(kept: kept, cancel: cancel, add: add)
     }
+
+    /// Carries `changes` out. The new alarms are set before the old ones are cancelled: if iOS
+    /// suspends the app halfway, there are alarms too many until the next sync, not too few.
+    /// When AlarmKit has no room for both (`isFull`), the old ones go first after all.
+    /// Returns the alarms that couldn't be set, with the reason.
+    @MainActor
+    static func carryOut(_ changes: Changes,
+                         add: (PlannedAlarm) async throws -> Void,
+                         cancel: (UUID) -> Void,
+                         isFull: (any Error) -> Bool) async -> [(alarm: PlannedAlarm, error: any Error)] {
+        var outdated = changes.cancel
+        func cancelOutdated() {
+            outdated.forEach(cancel)
+            outdated = []
+        }
+
+        var failed: [(alarm: PlannedAlarm, error: any Error)] = []
+        for planned in changes.add {
+            do {
+                do {
+                    try await add(planned)
+                } catch where isFull(error) && !outdated.isEmpty {
+                    cancelOutdated()
+                    try await add(planned)
+                }
+            } catch {
+                failed.append((planned, error))
+            }
+        }
+        cancelOutdated()
+        return failed
+    }
 }
