@@ -63,12 +63,16 @@ struct WakeChallengeView: View {
                 Text(morning.isTest ? "Test run" : "Good morning")
                     .font(.headline)
                     .opacity(0.85)
-                if morning.deadline > .now {
-                    Text("Deadline in \(Text(morning.deadline, style: .relative))")
-                        .font(.subheadline)
-                } else {
-                    Text("Your deadline has passed. Get up now")
-                        .font(.subheadline.bold())
+                // Every second: the text must change when the deadline passes. The countdown alone
+                // would go on counting up from it.
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    if morning.deadline > context.date {
+                        Text("Deadline in \(Text(morning.deadline, style: .relative))")
+                            .font(.subheadline)
+                    } else {
+                        Text("Your deadline has passed. Get up now")
+                            .font(.subheadline.bold())
+                    }
                 }
                 if isCramped {
                     Text("Problem \(step + 1) of \(problems.count)")
