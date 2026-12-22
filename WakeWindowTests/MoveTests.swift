@@ -60,4 +60,29 @@ struct MoveTests {
         model.plan.wakeHour = Fixture.plan().wakeHour
         #expect(model.shifts[morning.id] == 30 && model.movedAt == times)
     }
+
+    /// Turning the wheel away and back brings a move back once. After that it's like any other.
+    @Test func anUndoneMoveStaysUndone() async throws {
+        let (model, morning) = try Self.model(startingInMinutes: 5 * 60)
+        await model.applyMove(.later(minutes: 30), to: morning)
+        model.plan.wakeHour = 5
+        model.plan.wakeHour = Fixture.plan().wakeHour
+        #expect(model.shifts[morning.id] == 30)
+        await model.resetMove(for: morning.id)
+        model.plan.intervalMinutes = 10
+        #expect(model.shifts.isEmpty && model.movedAt.isEmpty)
+    }
+
+    /// The same when the move is undone while the wheel is at another time.
+    @Test func aNewMoveReplacesTheOneTheWheelDropped() async throws {
+        let (model, morning) = try Self.model(startingInMinutes: 5 * 60)
+        await model.applyMove(.later(minutes: 30), to: morning)
+        model.plan.wakeHour = 5
+        let unmoved = try #require(model.upcomingMorning())
+        await model.applyMove(.later(minutes: 15), to: unmoved)
+        await model.applyMove(.to(unmoved.start), to: try #require(model.upcomingMorning()))
+        #expect(model.shifts.isEmpty)
+        model.plan.wakeHour = Fixture.plan().wakeHour
+        #expect(model.shifts.isEmpty)
+    }
 }

@@ -688,6 +688,7 @@ final class WakeModel {
                 lastMoveMessage = nil
             }
             guard minutes != current else { return }
+            droppedShifts = nil   // this move, or undoing one, is what counts now
             shifts[morning.id] = minutes == 0 ? nil : minutes
             storage.save(shifts, key: Keys.shifts)
             movedAt[morning.id] = minutes == 0 ? nil : now
@@ -735,7 +736,10 @@ final class WakeModel {
         if kept != shifts { droppedShifts = (old, shifts, movedAt) }
         guard kept.isEmpty, let droppedShifts else { return kept }
         let restored = MorningShift.kept(droppedShifts.shifts, from: droppedShifts.plan, to: plan)
-        if !restored.isEmpty { movedAt = droppedShifts.movedAt }
+        if !restored.isEmpty {
+            movedAt = droppedShifts.movedAt
+            self.droppedShifts = nil   // only once: undoing the move now is final
+        }
         return restored
     }
 
