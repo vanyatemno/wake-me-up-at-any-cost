@@ -14,8 +14,8 @@ nonisolated enum AlarmSync {
     struct Changes: Equatable {
         /// Alarms that stay: they match the plan, or are ringing right now.
         var kept: [ScheduledAlarm]
-        /// Alarms that no longer match the plan, and ones this app doesn't know about (for
-        /// example after reinstalling).
+        /// Alarms that no longer match the plan or would ring on the wrong day, and ones this app
+        /// doesn't know about (for example after reinstalling).
         var cancel: [UUID]
         /// Alarms that are missing, soonest first. Also ones in `kept` that were set for a fixed
         /// moment and can follow the clock by now: the new one replaces the old.
@@ -99,11 +99,25 @@ nonisolated enum AlarmSync {
     /// Whether an alarm can be set as a time on the clock, so that it still rings at 07:00 when
     /// the phone wakes up in another time zone. Otherwise it's set for a fixed moment.
     static func canFollowClock(_ fireDate: Date, now: Date, calendar: Calendar = .current) -> Bool {
-        guard clockRange.contains(fireDate.timeIntervalSince(now)) else { return false }
-        let time = calendar.dateComponents([.hour, .minute], from: fireDate)
-        let clockTime = DateComponents(hour: time.hour, minute: time.minute, second: 0)
         // Not on a whole minute (a test run), or an hour the clocks go through twice: a fixed moment.
-        return calendar.nextDate(after: now, matching: clockTime, matchingPolicy: .nextTime) == fireDate
+        clockRange.contains(fireDate.timeIntervalSince(now))
+            && nextOnClock(fireDate, after: now, calendar: calendar) == fireDate
+    }
+
+    /// Whether the alarm rings when it's planned to. One that follows the clock rings the next time
+    /// the clock shows its time. After a flight west that can be a day early: 07:00 on the 23rd,
+    /// set in Sydney, rings on the 22nd in Los Angeles. One that's due already is on time.
+    static func ringsOnTime(_ alarm: ScheduledAlarm, now: Date, calendar: Calendar = .current) -> Bool {
+        let fireDate = alarm.planned.fireDate
+        return alarm.utcOffset == nil || fireDate <= now
+            || nextOnClock(fireDate, after: now, calendar: calendar) == fireDate
+    }
+
+    /// The next moment after `now` at which the clock shows the hour and minute of `date`.
+    private static func nextOnClock(_ date: Date, after now: Date, calendar: Calendar) -> Date? {
+        let time = calendar.dateComponents([.hour, .minute], from: date)
+        let clockTime = DateComponents(hour: time.hour, minute: time.minute, second: 0)
+        return calendar.nextDate(after: now, matching: clockTime, matchingPolicy: .nextTime)
     }
 
     /// What was saved in another time zone, at the same times on this one's clock. That's when the
@@ -205,7 +219,10 @@ nonisolated enum AlarmSync {
         // The others already rang or were stopped.
         let current = scheduled.filter { liveIDs.contains($0.alarmID) }
         // Never cancel the alarm that's ringing right now.
-        let kept = current.filter { desired[$0.planned.key] != nil || alertingIDs.contains($0.alarmID) }
+        let kept = current.filter { alarm in
+            alertingIDs.contains(alarm.alarmID)
+                || (desired[alarm.planned.key] != nil && ringsOnTime(alarm, now: now, calendar: calendar))
+        }
 
         let keptIDs = Set(kept.map(\.alarmID))
         let cancel = live.filter { !keptIDs.contains($0.id) && !$0.isAlerting }.map(\.id)

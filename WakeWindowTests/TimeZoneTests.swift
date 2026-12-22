@@ -141,4 +141,41 @@ struct TimeZoneTests {
         let relocated = Self.relocated(morning, scheduled: left, alerting: left[0], to: dubai, now: Fixture.time(23, 5, 6))
         #expect(relocated.mornings[morning.id]?.firstRing == Fixture.time(23, 5, 0))
     }
+
+    // MARK: - Sydney to Los Angeles, 19 hours back: the same day twice
+
+    private static func calendar(in timeZone: String) -> Calendar {
+        var calendar = Fixture.calendar
+        calendar.timeZone = TimeZone(identifier: timeZone)!
+        return calendar
+    }
+    private static let sydney = calendar(in: "Australia/Sydney")
+    private static let losAngeles = calendar(in: "America/Los_Angeles")
+
+    /// A time in December 2026 there.
+    private static func time(_ day: Int, _ hour: Int, _ minute: Int, in calendar: Calendar) -> Date {
+        calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute))!
+    }
+
+    /// The 23rd's alarms were set in Sydney on the 22nd at 09:00. Los Angeles is at 06:15 on the
+    /// 22nd, so the next 07:00 there is a day early.
+    @Test func alarmsThatWouldRingADayEarlyAreSetAgain() throws {
+        let set = Self.time(22, 9, 0, in: Self.sydney), landed = Self.time(22, 6, 15, in: Self.losAngeles)
+        var morning = try #require(Fixture.plan().mornings(endingAfter: set, limit: 1, calendar: Self.sydney).first)
+        morning.armedAt = set
+        #expect(morning.id == "2026-12-23")
+        #expect(morning.fireDates.allSatisfy { AlarmSync.canFollowClock($0, now: set, calendar: Self.sydney) })
+        let scheduled = morning.alarms.map {
+            ScheduledAlarm(alarmID: UUID(), planned: $0, utcOffset: Self.sydney.timeZone.secondsFromGMT(for: $0.fireDate))
+        }
+
+        let relocated = Self.relocated(morning, scheduled: scheduled, to: Self.losAngeles.timeZone, now: landed)
+        let changes = AlarmSync.changes(mornings: relocated.mornings, checkIns: [:], scheduled: relocated.scheduled,
+                                        live: Fixture.live(scheduled), now: landed, calendar: Self.losAngeles)
+        #expect(changes.kept.isEmpty)
+        #expect(Set(changes.cancel) == Set(scheduled.map(\.alarmID)))
+        #expect(changes.add.map(\.fireDate) == stride(from: 0, through: 30, by: 5).map { Self.time(23, 7, $0, in: Self.losAngeles) })
+        // More than 23 hours ahead, so this time for a fixed moment.
+        #expect(!changes.add.contains { AlarmSync.canFollowClock($0.fireDate, now: landed, calendar: Self.losAngeles) })
+    }
 }
