@@ -83,4 +83,21 @@ struct AlarmSyncTests {
         #expect(changes.add.isEmpty && changes.kept.isEmpty)
         #expect(changes.cancel.count == alarms.count)
     }
+
+    @Test func anAlarmAboutToRingIsNotCancelled() {
+        let morning = F.morning(22)
+        let deadline = F.scheduled(morning).suffix(1).map { $0 }
+        for now in [F.time(22, 7, 29, 56), F.time(22, 7, 30, 1)] {   // due in 4 s, and just due
+            let changes = AlarmSync.changes(mornings: F.byID(morning), checkIns: [:], scheduled: deadline,
+                                            live: F.live(deadline), now: now)
+            #expect(changes == AlarmSync.Changes(kept: deadline, cancel: [], add: []))
+        }
+    }
+
+    @Test func anAlarmDueInSecondsIsNotAdded() {
+        let morning = F.morning(22)
+        let changes = AlarmSync.changes(mornings: F.byID(morning), checkIns: [:], scheduled: [], live: [],
+                                        now: F.time(22, 7, 24, 56))
+        #expect(changes.add.map(\.fireDate) == [F.time(22, 7, 30)])
+    }
 }

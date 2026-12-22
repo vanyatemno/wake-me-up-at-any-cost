@@ -25,6 +25,8 @@ nonisolated enum AlarmSync {
     static let lateCheckIn: TimeInterval = 60 * 60
     /// An alarm due sooner than this isn't worth scheduling: it could be over before it's set.
     static let shortestNotice: TimeInterval = 5
+    /// An alarm still set this long after its time is about to ring, not outdated.
+    static let ringingSlack: TimeInterval = 60
 
     /// The mornings that matter: the next `limit` from the plan (one of them may have ended less
     /// than an hour ago, so a late check-in still counts) and any test run. One-day moves are
@@ -45,10 +47,11 @@ nonisolated enum AlarmSync {
     /// Compares the alarms `mornings` need with the ones AlarmKit has.
     static func changes(mornings: [String: Morning], checkIns: [String: CheckIn], scheduled: [ScheduledAlarm],
                         live: [LiveAlarm], now: Date) -> Changes {
-        // Every alarm that should ring in the future.
+        // Every alarm that may still ring. An alarm that's due any second belongs here too, or
+        // opening the app right before it would cancel it.
         var desired: [String: PlannedAlarm] = [:]
         for morning in mornings.values where checkIns[morning.id] == nil {
-            for planned in morning.alarms where planned.fireDate > now.addingTimeInterval(shortestNotice) {
+            for planned in morning.alarms where planned.fireDate > now.addingTimeInterval(-ringingSlack) {
                 desired[planned.key] = planned
             }
         }
@@ -65,7 +68,7 @@ nonisolated enum AlarmSync {
 
         let keptKeys = Set(kept.map(\.planned.key))
         let add = desired.values
-            .filter { !keptKeys.contains($0.key) }
+            .filter { !keptKeys.contains($0.key) && $0.fireDate > now.addingTimeInterval(shortestNotice) }
             .sorted { $0.fireDate < $1.fireDate }
         return Changes(kept: kept, cancel: cancel, add: add)
     }
