@@ -323,7 +323,7 @@ final class WakeModel {
         scheduled.removeAll(where: solved.contains)
         // Passing one test ends testing: drop any other test runs so they don't ask again.
         if morning.isTest { discardTestRuns() }
-        pruneOldCheckIns()
+        checkIns = checkIns.recent(at: .now)
         save()
         // Up and checked in: that night's banner and notification go, the next night's take over.
         // Changes to the plan that waited for the check apply now.
@@ -491,7 +491,7 @@ final class WakeModel {
         for checkIn in AlarmSync.missed(stored: mornings, checkIns: checkIns, now: now) {
             checkIns[checkIn.id] = checkIn
         }
-        pruneOldCheckIns()
+        checkIns = checkIns.recent(at: now)
 
         // 1. Which mornings matter now, and what AlarmKit should ring for them.
         mornings = AlarmSync.mornings(plan: ringingPlan, shifts: shifts, stored: mornings, checkIns: checkIns,
@@ -791,11 +791,6 @@ final class WakeModel {
     }
 
     // MARK: - Saving
-
-    private func pruneOldCheckIns() {
-        let cutoff = Date.now.addingTimeInterval(-60 * 24 * 60 * 60)
-        checkIns = checkIns.filter { $0.value.at > cutoff }
-    }
 
     private func save() {
         guard isLoaded else { return }

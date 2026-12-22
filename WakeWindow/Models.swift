@@ -345,6 +345,12 @@ nonisolated extension Dictionary where Key == String, Value == CheckIn {
         values.contains { !$0.wasMissed && $0.covers(morning) }
     }
 
+    /// The check-ins worth keeping: two years of them, so the streak has room to grow.
+    func recent(at now: Date) -> [String: CheckIn] {
+        let cutoff = now.addingTimeInterval(-2 * 365 * 24 * 60 * 60)
+        return filter { $0.value.at > cutoff }
+    }
+
     /// Real check-ins, newest first, with the missed mornings. Test runs don't count.
     var history: [CheckIn] {
         values.filter { !$0.isTest }.sorted { $0.at > $1.at }

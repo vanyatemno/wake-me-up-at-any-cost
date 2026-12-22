@@ -55,4 +55,17 @@ struct CheckInTests {
         let old = #"{"morningID":"2026-12-22","at":0,"deadline":60,"isTest":false}"#
         #expect(try JSONDecoder().decode(CheckIn.self, from: Data(old.utf8)).wasOnTime)
     }
+
+    @Test func aHundredMorningsMakeAStreakOfAHundred() {
+        let last = F.morning(22)
+        let mornings = (0..<100).map { daysAgo in
+            let shift = -Double(daysAgo) * 24 * 60 * 60
+            return CheckIn(morningID: Morning.key(for: last.start.addingTimeInterval(shift), calendar: F.calendar),
+                           at: F.time(22, 7, 10).addingTimeInterval(shift),
+                           deadline: last.deadline.addingTimeInterval(shift), isTest: false)
+        }
+        let kept = Dictionary(uniqueKeysWithValues: mornings.map { ($0.id, $0) }).recent(at: F.time(22, 12, 0))
+        #expect(kept.onTimeStreak == 100)
+        #expect(kept.recent(at: F.time(22, 12, 0).addingTimeInterval(2 * 365 * 24 * 60 * 60)).isEmpty)
+    }
 }
