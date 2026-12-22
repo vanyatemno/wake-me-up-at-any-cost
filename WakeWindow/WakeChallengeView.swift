@@ -151,7 +151,7 @@ struct WakeChallengeView: View {
                 // Also when the fingers method falls back to the keypad.
                 .onAppear { fieldFocused = true }
         case .fingers:
-            HandAnswerView(cooldownUntil: cooldownUntil,
+            HandAnswerView(cooldownUntil: cooldownUntil, mistakes: mistakes,
                            allowsFallback: settings.allowsKeypadFallback,
                            onAnswer: answerWithFingers,
                            onUseKeypad: switchToKeypad)

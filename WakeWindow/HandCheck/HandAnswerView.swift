@@ -6,6 +6,8 @@ import UIKit
 struct HandAnswerView: View {
     /// After a wrong answer the camera ignores the hand until this time.
     let cooldownUntil: Date?
+    /// Wrong answers so far. After a few, the camera may be misreading the hand.
+    let mistakes: Int
     /// The user's "Keypad if the camera fails" setting.
     let allowsFallback: Bool
     let onAnswer: (Int) -> Void
@@ -16,6 +18,8 @@ struct HandAnswerView: View {
     /// Without a hand in view for this long, the camera turns off and the screen may dim and lock
     /// again, so a check left open doesn't run the battery down.
     static let standbyDelay: TimeInterval = 120
+    /// After this many wrong answers, the keypad is offered (if allowed).
+    static let mistakesBeforeFallback = 3
 
     @State private var camera = HandCamera()
     @State private var isOnStandby = false
@@ -29,6 +33,8 @@ struct HandAnswerView: View {
     /// `cooldownUntil`, kept in state: the frame handlers can run from a task that captured an
     /// older copy of this view, and must still see the current cooldown.
     @State private var pausedUntil: Date?
+    /// Whether the app is on screen, kept in state for the same reason.
+    @State private var isOnScreen = true
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     private var light: ScreenLight { .shared }
@@ -74,7 +80,7 @@ struct HandAnswerView: View {
                 #endif
             }
 
-            if allowsFallback, offersKeypad || isBlocked {
+            if allowsFallback, offersKeypad || isBlocked || mistakes >= Self.mistakesBeforeFallback {
                 Button("Type the answers instead", action: onUseKeypad)
                     .font(.footnote.weight(.semibold))
                     .frame(minHeight: Theme.minTapSize)
@@ -92,6 +98,11 @@ struct HandAnswerView: View {
             // Once no hand has shown up for a while: the keypad link, then standby.
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
+                // Locked, or another app in front: nobody could show a hand, so that time doesn't count.
+                guard isOnScreen else {
+                    lastHandSeen = ProcessInfo.processInfo.systemUptime
+                    continue
+                }
                 let quiet = ProcessInfo.processInfo.systemUptime - lastHandSeen
                 if quiet > Self.noHandFallbackDelay {
                     offersKeypad = true
@@ -132,9 +143,16 @@ struct HandAnswerView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active, camera.state == .running {
-                light.turnUp(for: lightUser)
-            } else if phase != .active {
+            isOnScreen = phase == .active
+            if phase == .active {
+                // Back in front of the phone: the two minutes start over, and the camera with them.
+                lastHandSeen = ProcessInfo.processInfo.systemUptime
+                if isOnStandby {
+                    resumeCamera()
+                } else if camera.state == .running {
+                    light.turnUp(for: lightUser)
+                }
+            } else {
                 light.turnOff(for: lightUser)
                 // The hold in progress ends here: back in the app, the ring starts empty and the
                 // count is held again from the first frame.
