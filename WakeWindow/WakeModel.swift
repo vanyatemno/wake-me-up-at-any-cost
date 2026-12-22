@@ -186,12 +186,6 @@ final class WakeModel {
         if authorization == .notDetermined {
             await requestAuthorization()
         }
-        // Did the user just tap "I'm up" on an alarm? Then show the check right away.
-        let tappedAt = UserDefaults.standard.double(forKey: SharedKeys.imUpTappedAt)
-        if tappedAt > 0, Date.now.timeIntervalSince1970 - tappedAt < 15 * 60 {
-            postponedMorningID = nil
-            UserDefaults.standard.removeObject(forKey: SharedKeys.imUpTappedAt)
-        }
         if banner.isEnabled, !Self.skipsNotificationPrompt {
             // Not awaited: the prompt must not hold up the alarms while it waits for an answer.
             Task {
@@ -318,6 +312,18 @@ final class WakeModel {
             await syncAlarms()
         }
         return checkIn
+    }
+
+    /// "I'm up" on a ringing alarm: stop it and show the check, even after a "Not now". The
+    /// morning's other alarms stay set until the check is solved.
+    func imUpTapped() {
+        loadIfNeeded()
+        let alarms = (try? AlarmManager.shared.alarms) ?? []
+        for alarm in alarms where alarm.state == .alerting {
+            try? AlarmManager.shared.stop(id: alarm.id)
+        }
+        postponedMorningID = nil
+        updateChallenge()
     }
 
     /// "Not now": hide the check. It comes back when the next alarm rings.

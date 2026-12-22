@@ -39,7 +39,7 @@ Three targets: the app (`WakeWindow`), a widget extension (`WakeWindowWidgetsExt
 | `WakeWindow/Views/WindowTimeline.swift` | The bar with a dot for every alarm, from the first one to the deadline |
 | `WakeWindow/Views/Formatting.swift` | How times and days are written ("7:00", "Tomorrow", "Weekdays") |
 | `WakeWindow/MoveMorningSheet.swift` | Move just the next morning: quick moves, custom time, undo |
-| `WakeWindow/ImUpIntent.swift` | The "I'm up" button on a ringing alarm, which opens the app |
+| `WakeWindow/ImUpIntent.swift` | The "I'm up" button on a ringing alarm, which stops it and opens the app on the check |
 | `WakeWindow/WakeChallengeView.swift` | The full-screen wake-up check (3 math problems), typed or with fingers; `MathProblem` |
 | `WakeWindow/HandCheck/WakeCheckSettings.swift` | The check's settings (keypad or fingers, keypad fallback), camera permission |
 | `WakeWindow/HandCheck/FingerCounting.swift` | Pure geometry: counts raised fingers from a hand's 21 joints (`FingerCounter`), and turns a held count into an answer (`HoldTimer`) |
@@ -93,7 +93,7 @@ Run these on the real phone. The Simulator is fine for the UI, but use the phone
 
 1. **Quick test.** On the **Alarm** tab, tap **Test now: 3 alarms, 1 min apart**. The card then shows when the first alarm rings, with a countdown; **Restart test** starts over. Lock the phone and switch it to silent. After 1 minute it should ring with "Good morning…".
 2. Tap **Stop**. The next alarm should still ring a minute later. Stopping one alarm doesn't cancel the chain.
-3. On the second alarm, tap **I'm up**. The app should open on the math check. Solve it. The third (deadline) alarm should **not** ring.
+3. On the second alarm, tap **I'm up**. The ringing should stop and the app should open on the math check. Solve it. The third (deadline) alarm should **not** ring.
 4. **Late check-in.** Run the test again, stop all 3 alarms, then open the app. The check should appear and log you as late.
 5. **Real morning.** Set a window for tomorrow, and check that the **Next alarm** card on Today says "Tomorrow · N alarms". Then try it for real.
 6. **Sleep goal.** With the first alarm at 07:00, on the **Sleep** tab set **Ideal sleep** to 8 h and **At least** to 6 h. **Bedtimes** should say **Go to bed by** 23:00 and **Latest bedtime** 01:00. Raise **At least** past 8 h: **Ideal sleep** should follow it up. Lower **Ideal sleep** below **At least**: the minimum should follow it down. Quit and reopen the app: the goal and your alarm settings should both still be there.

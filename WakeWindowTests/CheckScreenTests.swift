@@ -1,0 +1,39 @@
+import Foundation
+import Testing
+@testable import WakeWindow
+
+/// Which check the model has on screen. The tests run on the real clock, with saved mornings
+/// around the current time. AlarmKit isn't allowed in the test host, so no alarm is ever set.
+@MainActor
+struct CheckScreenTests {
+    /// 30 minutes from its first alarm to its deadline, ringing every 5, set the day before.
+    private static func morning(_ id: String, startedMinutesAgo minutes: Double, isTest: Bool = false) -> Morning {
+        let start = Date.now.addingTimeInterval(-minutes * 60)
+        return Morning(id: id, start: start, deadline: start.addingTimeInterval(30 * 60),
+                       fireDates: (0...6).map { start.addingTimeInterval(Double($0) * 5 * 60) },
+                       isTest: isTest, armedAt: start.addingTimeInterval(-24 * 60 * 60))
+    }
+
+    private static func model(_ mornings: Morning...) throws -> WakeModel {
+        let storage = try StorageTests.temporary()
+        storage.save(Fixture.plan(), key: "plan")
+        storage.save(Dictionary(uniqueKeysWithValues: mornings.map { ($0.id, $0) }), key: "mornings")
+        return WakeModel(storage: storage)
+    }
+
+    @Test func imUpBringsBackAPostponedCheck() throws {
+        let model = try Self.model(Self.morning("today", startedMinutesAgo: 7))
+        model.imUpTapped()
+        #expect(model.activeChallenge?.id == "today")
+        model.postponeChallenge()
+        #expect(model.activeChallenge == nil)
+        model.imUpTapped()
+        #expect(model.activeChallenge?.id == "today")
+    }
+
+    @Test func imUpShowsNothingWithoutADueMorning() throws {
+        let model = try Self.model(Self.morning("tomorrow", startedMinutesAgo: -600))
+        model.imUpTapped()
+        #expect(model.activeChallenge == nil)
+    }
+}

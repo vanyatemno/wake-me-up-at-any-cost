@@ -340,11 +340,6 @@ nonisolated struct WakeMetadata: AlarmMetadata {
     let morningID: String
 }
 
-nonisolated enum SharedKeys {
-    /// Set by the "I'm up" button on the alarm so the app knows to show the wake-up check.
-    static let imUpTappedAt = "imUpTappedAt"
-}
-
 /// Runs an async job one pass at a time. A call made while a pass is running doesn't start a
 /// second copy: it asks for one more pass and waits for it. So every caller returns only after
 /// a pass that saw its request, which matters when iOS suspends the app right after an intent.
