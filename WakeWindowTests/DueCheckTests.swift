@@ -105,4 +105,33 @@ struct DueCheckTests {
                               in: [later.id: later, later.id + "|underway": morning], checkIns: [:],
                               now: F.time(22, 7, 45)) == morning)
     }
+
+    // MARK: - Several due at once
+
+    /// A window of 07:00 to 07:30 whose check was put off, and one from 08:00 set after it.
+    @Test func theMorningThatRangLastGoesFirst() {
+        let later = F.morning(22, plan: F.plan(hour: 8), armedAt: F.time(22, 7, 40))
+        let both = [later.id: later, later.id + "|underway": morning]
+        #expect(DueCheck.morning(in: both, checkIns: [:], now: F.time(22, 7, 50)) == morning)
+        #expect(DueCheck.morning(in: both, checkIns: [:], now: F.time(22, 8, 0)) == later)
+    }
+
+    @Test func aPostponedCheckDoesNotHideAnother() {
+        let test = F.testRun(at: F.time(22, 7, 10))
+        let mornings = F.byID(morning, test)
+        func next(postponed: String?, at now: Date) -> Morning? {
+            DueCheck.next(open: nil, postponedID: postponed, replacingSolved: false, in: mornings, checkIns: [:], now: now)
+        }
+        #expect(next(postponed: nil, at: F.time(22, 7, 11)) == morning)
+        #expect(next(postponed: morning.id, at: F.time(22, 7, 11)) == test)
+        #expect(next(postponed: test.id, at: F.time(22, 7, 11)) == morning)
+        #expect(next(postponed: morning.id, at: F.time(22, 7, 9)) == nil)
+    }
+
+    @Test func aRealMorningGoesBeforeATestRun() {
+        let test = F.testRun(at: F.time(22, 6, 25))
+        #expect(next(open: test, morning, test, at: F.time(22, 6, 28)) == test)
+        #expect(next(open: test, morning, test, at: F.time(22, 6, 30)) == morning)
+        #expect(next(open: morning, morning, test, at: F.time(22, 6, 30)) == morning)
+    }
 }

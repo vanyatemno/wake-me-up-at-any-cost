@@ -6,16 +6,21 @@ nonisolated enum DueCheck {
     static let earlyOpening: TimeInterval = 30 * 60
 
     /// The check that belongs on screen, given the one that's there now (`open`).
+    /// - Parameter postponedID: The morning whose check was put off with "Not now". It isn't due,
+    ///   but doesn't keep another one from opening.
     /// - Parameter replacingSolved: Whether a solved check ("You're up!") gives way to the next one.
     ///   It does when the user comes back to the app or another alarm rings, not out of the blue.
-    static func next(open: Morning?, replacingSolved: Bool, in mornings: [String: Morning],
+    static func next(open: Morning?, postponedID: String? = nil, replacingSolved: Bool, in mornings: [String: Morning],
                      checkIns: [String: CheckIn], now: Date) -> Morning? {
-        let due = morning(in: mornings, checkIns: checkIns, now: now)
+        let due = morning(in: mornings.filter { $0.value.id != postponedID }, checkIns: checkIns, now: now)
         guard let open else { return due }
         if checkIns.covers(open) { return replacingSolved ? due ?? open : open }
         // Closed when it was left open until its hour of late check-in was over (too late to solve
         // it), or when its alarms moved to later (too early).
-        return current(open, in: mornings, checkIns: checkIns, now: now) ?? due
+        guard let current = current(open, in: mornings, checkIns: checkIns, now: now) else { return due }
+        // A test run doesn't keep a real morning's check away.
+        if current.isTest, let due, !due.isTest { return due }
+        return current
     }
 
     /// The open check's morning with the times it has now: the banner's buttons can move it while
@@ -26,11 +31,17 @@ nonisolated enum DueCheck {
         return current.flatMap { isDue($0, checkIns: checkIns, now: now) ? $0 : nil }
     }
 
-    /// The morning that still needs a check-in, if we're inside its window.
+    /// The morning that still needs a check-in, if we're inside its window. When there are several,
+    /// a real one goes before a test run, then the one that rang last: that's what's ringing now.
     static func morning(in mornings: [String: Morning], checkIns: [String: CheckIn], now: Date) -> Morning? {
-        mornings.values
-            .filter { isDue($0, checkIns: checkIns, now: now) }
-            .min { $0.start < $1.start }
+        latest(of: mornings.values.filter { isDue($0, checkIns: checkIns, now: now) }, now: now)
+    }
+
+    static func latest(of mornings: [Morning], now: Date) -> Morning? {
+        func rank(_ morning: Morning) -> (Int, Date) {
+            (morning.isTest ? 0 : 1, morning.fireDates.last { $0 <= now } ?? .distantPast)
+        }
+        return mornings.max { rank($0) < rank($1) }
     }
 
     static func isDue(_ morning: Morning, checkIns: [String: CheckIn], now: Date) -> Bool {

@@ -357,9 +357,7 @@ final class WakeModel {
     /// The morning whose alarms are ringing (or have rung) and that still waits for its check.
     /// Changes to the plan apply once it's solved.
     func underwayMorning(at now: Date = .now) -> Morning? {
-        mornings.values
-            .filter { AlarmSync.isUnderway($0, checkIns: checkIns, now: now) }
-            .min { $0.start < $1.start }
+        DueCheck.latest(of: mornings.values.filter { AlarmSync.isUnderway($0, checkIns: checkIns, now: now) }, now: now)
     }
 
     /// "Solve the check": the way back after "Not now".
@@ -392,9 +390,9 @@ final class WakeModel {
     /// Opens the check that's due, and closes or replaces one whose time is over.
     private func updateChallenge(replacingSolved: Bool = false) {
         guard !isPreviewingChallenge else { return }
-        let next = DueCheck.next(open: activeChallenge, replacingSolved: replacingSolved,
-                                 in: mornings, checkIns: checkIns, now: .now)
-        guard next != activeChallenge, next == nil || next?.id != postponedMorningID else { return }
+        let next = DueCheck.next(open: activeChallenge, postponedID: postponedMorningID,
+                                 replacingSolved: replacingSolved, in: mornings, checkIns: checkIns, now: .now)
+        guard next != activeChallenge else { return }
         if let next, let open = activeChallenge, next.id == open.id, !checkIns.covers(open) {
             activeChallenge = next   // the same check with new times: its progress stays
         } else {
