@@ -53,4 +53,29 @@ struct MorningShiftTests {
         model.plan.wakeHour = 7
         #expect(model.shifts.isEmpty)
     }
+
+    // MARK: - What the buttons say
+
+    private func preview(_ move: MorningMove, shift: Int = 0, at now: Date) -> MorningShift.Preview {
+        MorningShift.preview(move, currentShift: shift, plannedStart: Fixture.time(23, 7, 0),
+                             nextPlannedStart: Fixture.time(24, 7, 0), minimumSleepMinutes: 360, now: now)
+    }
+
+    @Test func sixHoursOfSleepFit() {
+        #expect(preview(.minimumSleep, at: Fixture.time(23, 2, 11)) == .moves(to: Fixture.time(23, 8, 15), atLimit: false))
+        #expect(preview(.minimumSleep, at: Fixture.time(23, 0, 55)) == .enoughSleep)
+    }
+
+    /// At 05:11 the latest alarm, 10:00, leaves 4 h 49 min. "Sleep 6 h → 10:00" would be a lie.
+    @Test func sixHoursOfSleepNoLongerFit() {
+        #expect(preview(.minimumSleep, at: Fixture.time(23, 5, 11)) == .moves(to: Fixture.time(23, 10, 0), atLimit: true))
+        #expect(preview(.minimumSleep, shift: 180, at: Fixture.time(23, 5, 11)) == .alreadyAtLimit(Fixture.time(23, 10, 0)))
+    }
+
+    @Test func laterStopsAtTheLimit() {
+        let evening = Fixture.time(22, 22, 0)
+        #expect(preview(.later(minutes: 30), at: evening) == .moves(to: Fixture.time(23, 7, 30), atLimit: false))
+        #expect(preview(.later(minutes: 30), shift: 165, at: evening) == .moves(to: Fixture.time(23, 10, 0), atLimit: true))
+        #expect(preview(.later(minutes: 30), shift: 180, at: evening).date == nil)
+    }
 }

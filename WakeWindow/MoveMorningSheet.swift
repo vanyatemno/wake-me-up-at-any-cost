@@ -86,22 +86,7 @@ struct MoveMorningSheet: View {
         Card {
             // Re-worked out every minute: "Sleep 6 h" depends on the time right now.
             TimelineView(.everyMinute) { context in
-                let minimum = SleepGoal.text(minutes: model.sleepGoal.minimumMinutes)
-                if let target = model.firstAlarm(after: .minimumSleep, now: context.date) {
-                    Button {
-                        perform(.minimumSleep)
-                    } label: {
-                        Label("Sleep \(minimum) → \(target.timeText)", systemImage: "bed.double.fill")
-                            .monospacedDigit()
-                    }
-                    .buttonStyle(FilledButtonStyle())
-                } else {
-                    Label("Your alarm already leaves you \(minimum) of sleep", systemImage: "checkmark.circle.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, minHeight: 50)
-                        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
+                minimumSleep(at: context.date)
             }
             HStack(spacing: 8) {
                 ForEach([15, 30, 60], id: \.self) { minutes in
@@ -111,10 +96,48 @@ struct MoveMorningSheet: View {
         }
     }
 
+    /// "Sleep 6 h → 7:20", or why it can't: the alarm already leaves enough, or can't go that late.
+    @ViewBuilder
+    private func minimumSleep(at now: Date) -> some View {
+        let minimum = SleepGoal.text(minutes: model.sleepGoal.minimumMinutes)
+        switch model.preview(of: .minimumSleep, now: now) {
+        case .moves(let target, let atLimit):
+            Button {
+                perform(.minimumSleep)
+            } label: {
+                Label(atLimit ? "Latest: \(target.timeText) (\(Self.sleep(until: target, from: now)) of sleep)"
+                              : "Sleep \(minimum) → \(target.timeText)",
+                      systemImage: "bed.double.fill")
+                    .monospacedDigit()
+            }
+            .buttonStyle(FilledButtonStyle())
+        case .alreadyAtLimit(let start):
+            status("As late as it goes: \(Self.sleep(until: start, from: now)) of sleep, under your \(minimum)",
+                   systemImage: "exclamationmark.circle.fill")
+        case .enoughSleep, nil:
+            status("Your alarm already leaves you \(minimum) of sleep", systemImage: "checkmark.circle.fill")
+        }
+    }
+
+    /// Where a button would be, when there's nothing to tap.
+    private func status(_ text: String, systemImage: String) -> some View {
+        Label(text, systemImage: systemImage)
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private static func sleep(until wake: Date, from now: Date) -> String {
+        SleepGoal.text(minutes: Int(wake.timeIntervalSince(now) / 60))
+    }
+
     /// "+30 min" over the time it would give, or grayed out once the morning can't go later.
     private func laterButton(minutes: Int) -> some View {
         let move = MorningMove.later(minutes: minutes)
-        let target = model.firstAlarm(after: move)
+        let target = model.preview(of: move)?.date
         return Button {
             perform(move)
         } label: {

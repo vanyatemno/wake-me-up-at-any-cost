@@ -143,6 +143,34 @@ nonisolated enum MorningShift {
         case alreadyEnoughSleep
     }
 
+    /// What a quick move would do, for its button.
+    enum Preview: Equatable {
+        /// The first alarm would ring then. `atLimit`: later isn't possible, so it's less than asked.
+        case moves(to: Date, atLimit: Bool)
+        /// The alarm is already as late as it goes, at this time.
+        case alreadyAtLimit(Date)
+        /// The current first alarm already leaves the minimum sleep.
+        case enoughSleep
+
+        var date: Date? {
+            if case .moves(let date, _) = self { return date }
+            return nil
+        }
+    }
+
+    static func preview(_ move: MorningMove, currentShift: Int, plannedStart: Date, nextPlannedStart: Date?,
+                        minimumSleepMinutes: Int, now: Date) -> Preview {
+        switch resolve(move, currentShift: currentShift, plannedStart: plannedStart, nextPlannedStart: nextPlannedStart,
+                       minimumSleepMinutes: minimumSleepMinutes, now: now) {
+        case .alreadyEnoughSleep:
+            return .enoughSleep
+        case .shift(let minutes, let limit):
+            let date = plannedStart.addingTimeInterval(Double(minutes) * 60)
+            if minutes == currentShift { return .alreadyAtLimit(date) }
+            return .moves(to: date, atLimit: limit == .latest)
+        }
+    }
+
     /// The moves that survive a change of plan. A move is counted from the planned time, so picking
     /// another time drops them all: "an hour later than 7:00" says nothing about 6:00.
     static func kept(_ shifts: [String: Int], from old: WakePlan, to new: WakePlan) -> [String: Int] {

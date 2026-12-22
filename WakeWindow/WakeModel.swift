@@ -655,16 +655,12 @@ final class WakeModel {
                             latestStart: planned.addingTimeInterval(Double(range.upperBound) * 60))
     }
 
-    /// The first alarm a move would give, worked out exactly as the move itself would.
-    /// Nil when it wouldn't change anything.
-    func firstAlarm(after move: MorningMove, now: Date = .now) -> Date? {
+    /// What a move would do, worked out exactly as the move itself would.
+    func preview(of move: MorningMove, now: Date = .now) -> MorningShift.Preview? {
         guard let morning = upcomingMorning else { return nil }
-        let current = shifts[morning.id] ?? 0
-        let outcome = MorningShift.resolve(move, currentShift: current, plannedStart: plannedStart(of: morning),
-                                           nextPlannedStart: nextPlannedStart(after: morning),
-                                           minimumSleepMinutes: sleepGoal.minimumMinutes, now: now)
-        guard case .shift(let minutes, _) = outcome, minutes != current else { return nil }
-        return plannedStart(of: morning).addingTimeInterval(Double(minutes) * 60)
+        return MorningShift.preview(move, currentShift: shifts[morning.id] ?? 0, plannedStart: plannedStart(of: morning),
+                                    nextPlannedStart: nextPlannedStart(after: morning),
+                                    minimumSleepMinutes: sleepGoal.minimumMinutes, now: now)
     }
 
     /// The move and the morning's times change together, before anything is awaited: a second tap
