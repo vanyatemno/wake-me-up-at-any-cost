@@ -393,7 +393,7 @@ final class WakeModel {
         let next = DueCheck.next(open: activeChallenge, postponedID: postponedMorningID,
                                  replacingSolved: replacingSolved, in: mornings, checkIns: checkIns, now: .now)
         guard next != activeChallenge else { return }
-        if let next, let open = activeChallenge, next.id == open.id, !checkIns.covers(open) {
+        if let next, let open = activeChallenge, next.id == open.id, !checkIns.solves(open) {
             activeChallenge = next   // the same check with new times: its progress stays
         } else {
             showChallenge(next)
@@ -440,7 +440,7 @@ final class WakeModel {
         Array(history.prefix(7))
     }
 
-    /// Every real check-in, newest first.
+    /// Every real check-in and missed morning, newest first.
     var history: [CheckIn] { checkIns.history }
 
     /// Consecutive most-recent mornings with a check-in before the deadline.
@@ -477,10 +477,21 @@ final class WakeModel {
         if authorization == .notDetermined {
             await requestAuthorization()
         }
-        guard authorization == .authorized else { return }
+        guard authorization == .authorized else {
+            if authorization == .denied {
+                mornings = AlarmSync.disarmed(mornings, checkIns: checkIns, now: .now)
+                scheduled = []
+                save()
+            }
+            return
+        }
         let now = Date.now
         lastError = nil
         followTimeZone()
+        for checkIn in AlarmSync.missed(stored: mornings, checkIns: checkIns, now: now) {
+            checkIns[checkIn.id] = checkIn
+        }
+        pruneOldCheckIns()
 
         // 1. Which mornings matter now, and what AlarmKit should ring for them.
         mornings = AlarmSync.mornings(plan: ringingPlan, shifts: shifts, stored: mornings, checkIns: checkIns,

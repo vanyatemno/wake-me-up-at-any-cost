@@ -297,9 +297,28 @@ nonisolated struct ScheduledAlarm: Codable, Hashable {
 
 nonisolated struct CheckIn: Codable, Hashable, Identifiable {
     let morningID: String
+    /// When the check was solved. The deadline, when it never was.
     let at: Date
     let deadline: Date
     let isTest: Bool
+    /// True when the check was never solved. Optional, so older check-ins still load.
+    private var missed: Bool?
+
+    init(morningID: String, at: Date, deadline: Date, isTest: Bool) {
+        self.morningID = morningID
+        self.at = at
+        self.deadline = deadline
+        self.isTest = isTest
+    }
+
+    /// The record of a morning whose alarms rang and whose check nobody solved.
+    static func missed(_ morning: Morning) -> CheckIn {
+        var checkIn = CheckIn(morningID: morning.id, at: morning.deadline, deadline: morning.deadline, isTest: morning.isTest)
+        checkIn.missed = true
+        return checkIn
+    }
+
+    var wasMissed: Bool { missed ?? false }
 
     /// One per wake-up window. A day can have a second one, when the plan was changed to ring
     /// again later that day.
@@ -311,7 +330,7 @@ nonisolated struct CheckIn: Codable, Hashable, Identifiable {
         morningID == morning.id && morning.start <= deadline
     }
 
-    var wasOnTime: Bool { at <= deadline }
+    var wasOnTime: Bool { !wasMissed && at <= deadline }
     /// Positive = minutes before the deadline, negative = minutes late.
     var minutesBeforeDeadline: Int { Int(deadline.timeIntervalSince(at) / 60) }
 }
@@ -321,7 +340,12 @@ nonisolated extension Dictionary where Key == String, Value == CheckIn {
         values.contains { $0.covers(morning) }
     }
 
-    /// Real check-ins, newest first. Test runs don't count.
+    /// Whether the morning's check was really solved, not recorded as missed.
+    func solves(_ morning: Morning) -> Bool {
+        values.contains { !$0.wasMissed && $0.covers(morning) }
+    }
+
+    /// Real check-ins, newest first, with the missed mornings. Test runs don't count.
     var history: [CheckIn] {
         values.filter { !$0.isTest }.sorted { $0.at > $1.at }
     }

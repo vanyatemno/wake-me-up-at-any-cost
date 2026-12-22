@@ -152,6 +152,7 @@ struct AlarmSyncTests {
                                                    scheduled: F.scheduled(yesterday, today), now: now)
         #expect(DueCheck.morning(in: mornings, checkIns: [:], now: now)?.id == today.id)
         #expect(mornings[tomorrow.id] == tomorrow, "it has no alarms")
+        #expect(AlarmSync.missed(stored: mornings, checkIns: [:], now: now).isEmpty, "the past isn't filled in")
     }
 
     // MARK: A morning underway
@@ -313,5 +314,44 @@ struct AlarmSyncTests {
                 == [alarms[0].alarmID, alarms[1].alarmID])
         #expect(AlarmSync.superseded(scheduled: alarms, alerting: [alarms[1].alarmID]).isEmpty)
         #expect(AlarmSync.superseded(scheduled: alarms, alerting: []).isEmpty)
+    }
+
+    // MARK: - Missed mornings
+
+    @Test func aMorningNobodyCheckedInForIsMissed() {
+        let morning = Fixture.morning(22)
+        #expect(AlarmSync.missed(stored: Fixture.byID(morning), checkIns: [:], now: Fixture.time(22, 8, 30)).isEmpty,
+                "a late check-in still counts")
+        let missed = AlarmSync.missed(stored: Fixture.byID(morning), checkIns: [:], now: Fixture.time(22, 8, 31))
+        #expect(missed == [CheckIn.missed(morning)])
+        // Once recorded, it isn't recorded again.
+        #expect(AlarmSync.missed(stored: Fixture.byID(morning), checkIns: Fixture.solved(missed[0]),
+                                 now: Fixture.time(22, 8, 32)).isEmpty)
+    }
+
+    /// The app wasn't opened for days: the three mornings it had set are missed.
+    @Test func everyMorningThatRangIsMissed() {
+        let stored = Fixture.byID(Fixture.morning(18), Fixture.morning(19), Fixture.morning(20))
+        let missed = AlarmSync.missed(stored: stored, checkIns: [:], now: Fixture.time(22, 12, 0))
+        #expect(Set(missed.map(\.morningID)) == ["2026-12-18", "2026-12-19", "2026-12-20"])
+    }
+
+    @Test func aMorningThatDidNotRingIsNotMissed() {
+        var never = Fixture.morning(22)
+        never.armedAt = nil
+        let tooLate = Fixture.morning(22, armedAt: Fixture.time(22, 7, 40))
+        let solved = Fixture.solved(Fixture.checkIn(Fixture.morning(22), at: Fixture.time(22, 8, 0)))
+        let noon = Fixture.time(22, 12, 0)
+        #expect(AlarmSync.missed(stored: Fixture.byID(never), checkIns: [:], now: noon).isEmpty)
+        #expect(AlarmSync.missed(stored: Fixture.byID(tooLate), checkIns: [:], now: noon).isEmpty)
+        #expect(AlarmSync.missed(stored: Fixture.byID(Fixture.morning(22)), checkIns: solved, now: noon).isEmpty)
+        #expect(AlarmSync.missed(stored: Fixture.byID(Fixture.testRun(at: Fixture.time(22, 7, 0))), checkIns: [:], now: noon).isEmpty)
+    }
+
+    /// The permission was taken away at 07:10, or a day before.
+    @Test func morningsWithoutPermissionCannotBeMissed() {
+        let mornings = Fixture.byID(Fixture.morning(21), Fixture.morning(22), Fixture.morning(23))
+        let disarmed = AlarmSync.disarmed(mornings, checkIns: [:], now: Fixture.time(22, 7, 10))
+        #expect(AlarmSync.missed(stored: disarmed, checkIns: [:], now: Fixture.time(24, 12, 0)).map(\.morningID) == ["2026-12-22"])
     }
 }

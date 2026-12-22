@@ -365,7 +365,7 @@ private struct StreakCard: View {
     }
 }
 
-/// Seven dots for the last seven check-ins, oldest first: green on time, orange late,
+/// Seven dots for the last seven mornings, oldest first: green on time, orange late, red missed,
 /// gray where there's none yet.
 struct CheckInDots: View {
     let checkIns: [CheckIn]
@@ -376,7 +376,7 @@ struct CheckInDots: View {
             ForEach(0..<7, id: \.self) { index in
                 if index < slots.count {
                     Circle()
-                        .fill(slots[index].wasOnTime ? Theme.history : Theme.alarm)
+                        .fill(slots[index].tint)
                         .frame(width: 10, height: 10)
                 } else {
                     Circle()

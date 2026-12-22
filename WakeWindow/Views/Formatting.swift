@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 
 // Small text helpers the screens share, so every screen writes times and days the same way.
 
@@ -22,6 +22,22 @@ nonisolated extension Date {
         if calendar.isDateInToday(self) { return "this morning's" }
         if calendar.isDateInTomorrow(self) { return "tomorrow's" }
         return formatted(.dateTime.weekday(.wide)) + "'s"
+    }
+}
+
+extension CheckIn {
+    /// Green on time, orange late, red missed.
+    var tint: Color {
+        wasMissed ? Theme.warning : (wasOnTime ? Theme.history : Theme.alarm)
+    }
+
+    /// Drawn on a circle in `tint`.
+    var symbol: String {
+        wasMissed ? "xmark" : (wasOnTime ? "checkmark" : "exclamationmark")
+    }
+
+    var resultText: String {
+        wasMissed ? "Missed" : (wasOnTime ? "On time" : "Late")
     }
 }
 

@@ -134,4 +134,10 @@ struct DueCheckTests {
         #expect(next(open: test, morning, test, at: F.time(22, 6, 30)) == morning)
         #expect(next(open: morning, morning, test, at: F.time(22, 6, 30)) == morning)
     }
+
+    /// Left open on the desk until its hour was over, then recorded as missed.
+    @Test func aMissedCheckCloses() {
+        let missed = CheckIn.missed(morning)
+        #expect(next(open: morning, checkIns: [missed.id: missed], at: F.time(22, 8, 31)) == nil)
+    }
 }

@@ -14,7 +14,7 @@ nonisolated enum DueCheck {
                      checkIns: [String: CheckIn], now: Date) -> Morning? {
         let due = morning(in: mornings.filter { $0.value.id != postponedID }, checkIns: checkIns, now: now)
         guard let open else { return due }
-        if checkIns.covers(open) { return replacingSolved ? due ?? open : open }
+        if checkIns.solves(open) { return replacingSolved ? due ?? open : open }
         // Closed when it was left open until its hour of late check-in was over (too late to solve
         // it), or when its alarms moved to later (too early).
         guard let current = current(open, in: mornings, checkIns: checkIns, now: now) else { return due }

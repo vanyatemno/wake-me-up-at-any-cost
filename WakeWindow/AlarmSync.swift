@@ -79,6 +79,18 @@ nonisolated enum AlarmSync {
         return relevant
     }
 
+    /// The mornings to record as missed: their alarms rang, and their hour of late check-in ended
+    /// without a check-in. A morning that never had an alarm (switched off, alarms not allowed, the
+    /// app not opened for days) isn't one.
+    static func missed(stored: [String: Morning], checkIns: [String: CheckIn], now: Date) -> [CheckIn] {
+        stored.values
+            .filter { morning in
+                !morning.isTest && morning.firstRing != nil && !checkIns.covers(morning)
+                    && now > morning.deadline.addingTimeInterval(lateCheckIn)
+            }
+            .map(CheckIn.missed)
+    }
+
     // MARK: - Time zones
 
     /// Whether an alarm can be set as a time on the clock, so that it still rings at 07:00 when
@@ -158,6 +170,18 @@ nonisolated enum AlarmSync {
         let armed = armed(mornings, scheduled: scheduled, now: .distantPast)
         return mornings.merging(armed) { old, new in
             new.deadline.addingTimeInterval(lateCheckIn) >= now ? new : old
+        }
+    }
+
+    /// Alarms are no longer allowed for the app, which removes them. The mornings ahead have none
+    /// now, and nobody knows whether the ones that are over still rang, so there's no check to
+    /// solve or miss for them. One that's underway did ring.
+    static func disarmed(_ mornings: [String: Morning], checkIns: [String: CheckIn], now: Date) -> [String: Morning] {
+        mornings.mapValues { morning in
+            guard !isUnderway(morning, checkIns: checkIns, now: now) else { return morning }
+            var morning = morning
+            morning.armedAt = nil
+            return morning
         }
     }
 

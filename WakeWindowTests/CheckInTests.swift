@@ -37,4 +37,22 @@ struct CheckInTests {
         let checkIn = F.checkIn(F.morning(22), at: F.time(22, 7, 10))
         #expect(["2026-12-22": checkIn].covers(F.morning(22)))
     }
+
+    @Test func aMissedMorningBreaksTheStreak() {
+        let missed = CheckIn.missed(F.morning(21))
+        #expect(missed.wasMissed && !missed.wasOnTime)
+        let sunday = F.checkIn(F.morning(20), at: F.time(20, 7, 10))
+        let tuesday = F.checkIn(F.morning(22), at: F.time(22, 7, 10))
+        #expect(F.solved(sunday, missed, tuesday).onTimeStreak == 1)
+        #expect(F.solved(sunday, missed, tuesday).history == [tuesday, missed, sunday])
+        #expect(F.solved(sunday, missed).onTimeStreak == 0)
+    }
+
+    @Test func aMissedMorningIsSavedAsMissed() throws {
+        let missed = CheckIn.missed(F.morning(21))
+        #expect(try JSONDecoder().decode(CheckIn.self, from: JSONEncoder().encode(missed)) == missed)
+        // Saved before missed mornings were recorded.
+        let old = #"{"morningID":"2026-12-22","at":0,"deadline":60,"isTest":false}"#
+        #expect(try JSONDecoder().decode(CheckIn.self, from: Data(old.utf8)).wasOnTime)
+    }
 }

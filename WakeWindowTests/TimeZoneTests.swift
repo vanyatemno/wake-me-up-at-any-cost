@@ -123,6 +123,7 @@ struct TimeZoneTests {
         #expect(inDubai.start == Fixture.time(23, 5, 0))
         #expect(inDubai.firstRing == nil)
         #expect(DueCheck.morning(in: relocated.mornings, checkIns: [:], now: landed) == nil)
+        #expect(AlarmSync.missed(stored: relocated.mornings, checkIns: [:], now: Fixture.time(23, 12, 0)).isEmpty)
     }
 
     /// Landing at 07:12 there: the rest of the window still rings, and asks for its check.
