@@ -28,6 +28,7 @@ Three targets: the app (`WakeWindow`), a widget extension (`WakeWindowWidgetsExt
 | `WakeWindow/AlarmSync.swift` | Pure logic: which mornings matter now, and which alarms a sync adds and cancels |
 | `WakeWindow/DueCheck.swift` | Pure logic: which morning needs the wake-up check |
 | `WakeWindow/ExtraTime.swift` | Asks iOS for time to finish setting the alarms after the app leaves the screen |
+| `WakeWindow/PrivacyInfo.xcprivacy` | Privacy manifest: the app collects nothing, and why it uses `UserDefaults` and the system uptime. The App Store requires it |
 | `WakeWindow/WakeModel.swift` | Turns the plan into AlarmKit alarms, cancels them after a check-in, moves one morning, feeds the banner |
 | `WakeWindow/SleepBanner.swift` | The banner's controller: starts, updates and ends the Live Activity, schedules the notification and the background refresh, runs the 3-minute preview |
 | `WakeWindow/Design/DesignSystem.swift` | The iOS 15 look: colors and sizes (`Theme`), the page layout with its large title, cards, buttons, and the classic switch, segmented control and stepper |
