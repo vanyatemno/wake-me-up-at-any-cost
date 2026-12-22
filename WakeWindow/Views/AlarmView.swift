@@ -85,7 +85,7 @@ struct AlarmView: View {
     /// "Only 5 of 7 alarms could be set for tomorrow", and why.
     private var missingAlarms: String? {
         guard model.plan.isEnabled, model.authorization == .authorized,
-              let next = model.nextMorning, let shortfall = model.shortfalls[next.id]
+              let next = model.nextMorning(), let shortfall = model.shortfalls[next.id]
         else { return nil }
         return ["\(shortfall.text) (\(next.start.relativeDayText)).", model.lastError].compactMap(\.self).joined(separator: " ")
     }

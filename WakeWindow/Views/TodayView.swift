@@ -87,17 +87,24 @@ struct UnderwayCard: View {
 // MARK: - Next alarm
 
 /// The hero: the next morning's real times (after any one-day move), the on/off switch, and
-/// what the plan will do.
+/// what the plan will do. Redrawn every minute, so it moves on to the next morning by itself, and
+/// "Tomorrow" becomes "Today" at midnight.
 private struct NextAlarmCard: View {
     @Environment(WakeModel.self) private var model
 
     var body: some View {
+        TimelineView(.everyMinute) { context in
+            card(morning: nextMorning(at: context.date))
+        }
+    }
+
+    private func card(morning: Morning?) -> some View {
         @Bindable var model = model
-        let morning = nextMorning
+        let status = status(next: morning)
         let start = morning?.start ?? model.plan.startToday
         let deadline = morning?.deadline ?? model.plan.deadlineToday
 
-        Card {
+        return Card {
             CardHeader("Next alarm", systemImage: "alarm.fill", tint: Theme.alarm) {
                 Toggle("Alarms", isOn: $model.plan.isEnabled)
                     .toggleStyle(ClassicToggleStyle())
@@ -137,9 +144,9 @@ private struct NextAlarmCard: View {
     }
 
     /// The next real morning, once alarms are on and allowed. Its times include a one-day move.
-    private var nextMorning: Morning? {
+    private func nextMorning(at now: Date) -> Morning? {
         guard model.plan.isEnabled, model.authorization == .authorized else { return nil }
-        return model.nextMorning
+        return model.nextMorning(at: now)
     }
 
     private var isActive: Bool {
@@ -147,13 +154,13 @@ private struct NextAlarmCard: View {
     }
 
     /// "Tomorrow · 7 alarms", or why nothing will ring.
-    private var status: (text: String, isProblem: Bool) {
+    private func status(next: Morning?) -> (text: String, isProblem: Bool) {
         if !model.plan.isEnabled { return ("Alarms are off", false) }
         if let notice = model.plan.notice(ringing: model.ringingPlan) { return (notice, true) }
         let count = model.plan.alarmOffsets.count
         let alarms = count == 1 ? "1 alarm" : "\(count) alarms"
         if model.authorization == .denied { return ("Nothing will ring until alarms are allowed", true) }
-        if let next = nextMorning {
+        if let next {
             if let shortfall = model.shortfalls[next.id] {
                 return ("\(next.start.relativeDayText) · \(shortfall.text)", true)
             }
@@ -177,24 +184,25 @@ private struct TonightCard: View {
                 Text("Goal \(SleepGoal.text(minutes: model.sleepGoal.desiredMinutes))")
             }
 
-            if let night {
-                // Redrawn every minute: the phase changes on the minute. The countdown ticks by itself.
-                TimelineView(.everyMinute) { context in
-                    let phase = night.phase(at: context.date)
-                    VStack(alignment: .leading, spacing: 12) {
+            // Redrawn every minute: the phase changes on the minute, and the next night takes over
+            // once the alarm rings. The countdown ticks by itself.
+            TimelineView(.everyMinute) { context in
+                VStack(alignment: .leading, spacing: 12) {
+                    if let night = night(at: context.date) {
+                        let phase = night.phase(at: context.date)
                         NightStatus(night: night, phase: phase, now: context.date, goal: model.sleepGoal)
                         bedtimes(desired: night.desiredBedtime, latest: night.latestBedtime)
                         moveButton(isUrgent: phase == .belowMinimum, wake: night.wake)
+                    } else {
+                        Text(emptyMessage)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        let wake = model.plan.startToday
+                        bedtimes(desired: model.sleepGoal.desiredBedtime(wakingAt: wake),
+                                 latest: model.sleepGoal.latestBedtime(wakingAt: wake))
                     }
                 }
-            } else {
-                Text(emptyMessage)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                let wake = model.plan.startToday
-                bedtimes(desired: model.sleepGoal.desiredBedtime(wakingAt: wake),
-                         latest: model.sleepGoal.latestBedtime(wakingAt: wake))
             }
 
             if let message = model.lastMoveMessage {
@@ -206,8 +214,8 @@ private struct TonightCard: View {
     }
 
     /// The night before the next alarm. Without alarm permission there's nothing to count down to.
-    private var night: SleepNight? {
-        model.authorization == .authorized ? model.tonight : nil
+    private func night(at now: Date) -> SleepNight? {
+        model.authorization == .authorized ? model.tonight(at: now) : nil
     }
 
     private var emptyMessage: String {

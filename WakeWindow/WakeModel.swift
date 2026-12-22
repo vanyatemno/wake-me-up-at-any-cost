@@ -431,27 +431,25 @@ final class WakeModel {
 
     // MARK: - Summary for the UI
 
-    var nextMorning: Morning? {
+    /// The next real morning that isn't over, for the cards. They pass the time they're drawn for,
+    /// so a card left open for hours moves on by itself.
+    func nextMorning(at now: Date = .now) -> Morning? {
         mornings.values
-            .filter { !$0.isTest && !checkIns.covers($0) && $0.deadline > .now }
+            .filter { !$0.isTest && !checkIns.covers($0) && $0.deadline > now }
             .min { $0.start < $1.start }
     }
 
     /// The next real morning whose first alarm hasn't rung yet: the one the user sleeps before.
     /// Unlike `nextMorning`, a morning that is already ringing doesn't count, since that night is over.
-    var upcomingMorning: Morning? {
+    func upcomingMorning(at now: Date = .now) -> Morning? {
         mornings.values
-            .filter { !$0.isTest && !checkIns.covers($0) && $0.start > .now }
+            .filter { !$0.isTest && !checkIns.covers($0) && $0.start > now }
             .min { $0.start < $1.start }
     }
 
     /// Tonight's sleep, counted back from the upcoming morning's first alarm.
-    var tonight: SleepNight? {
-        upcomingMorning.map { SleepNight(morningID: $0.id, wake: $0.start, goal: sleepGoal) }
-    }
-
-    var nextAlarmDate: Date? {
-        scheduled.map(\.planned.fireDate).filter { $0 > .now }.min()
+    func tonight(at now: Date = .now) -> SleepNight? {
+        upcomingMorning(at: now).map { SleepNight(morningID: $0.id, wake: $0.start, goal: sleepGoal) }
     }
 
     var recentCheckIns: [CheckIn] {
@@ -609,7 +607,7 @@ final class WakeModel {
     /// Moves the upcoming morning's whole window (first alarm, deadline and every alarm between),
     /// just for that morning. Clamped to 3 hours and to before the next morning.
     func moveUpcomingMorning(_ move: MorningMove) async {
-        guard authorization == .authorized, let morning = upcomingMorning else {
+        guard authorization == .authorized, let morning = upcomingMorning() else {
             lastMoveMessage = "There's no upcoming alarm to move."
             return
         }
@@ -632,7 +630,7 @@ final class WakeModel {
         }
         // A button from an older banner or notification (that morning already rang, was checked
         // in, or is no longer planned) changes nothing. Neither does one while alarms aren't allowed.
-        guard authorization == .authorized, let morning = upcomingMorning, morning.id == morningID else { return }
+        guard authorization == .authorized, let morning = upcomingMorning(), morning.id == morningID else { return }
         switch move {
         case .minimumSleep: await applyMove(.minimumSleep, to: morning)
         case .plus30: await applyMove(.later(minutes: 30), to: morning)
@@ -646,7 +644,7 @@ final class WakeModel {
     /// The upcoming morning as the move sheet shows it, or nil when there's none. Without alarm
     /// permission there are no alarms to move, whatever mornings are still stored.
     var upcomingMove: UpcomingMove? {
-        guard authorization == .authorized, let morning = upcomingMorning else { return nil }
+        guard authorization == .authorized, let morning = upcomingMorning() else { return nil }
         let planned = plannedStart(of: morning)
         let range = MorningShift.allowedRange(plannedStart: planned,
                                               nextPlannedStart: nextPlannedStart(after: morning), now: .now)
@@ -657,7 +655,7 @@ final class WakeModel {
 
     /// What a move would do, worked out exactly as the move itself would.
     func preview(of move: MorningMove, now: Date = .now) -> MorningShift.Preview? {
-        guard let morning = upcomingMorning else { return nil }
+        guard let morning = upcomingMorning(at: now) else { return nil }
         return MorningShift.preview(move, currentShift: shifts[morning.id] ?? 0, plannedStart: plannedStart(of: morning),
                                     nextPlannedStart: nextPlannedStart(after: morning),
                                     minimumSleepMinutes: sleepGoal.minimumMinutes, now: now)

@@ -29,13 +29,13 @@ struct MoveTests {
         let (model, morning) = try Self.model(startingInMinutes: 5 * 60)
         let taps = (0..<2).map { _ in
             Task {
-                guard let morning = model.upcomingMorning else { return }
+                guard let morning = model.upcomingMorning() else { return }
                 await model.applyMove(.minimumSleep, to: morning)
             }
         }
         for tap in taps { await tap.value }
 
-        let moved = try #require(model.upcomingMorning)
+        let moved = try #require(model.upcomingMorning())
         #expect((60...65).contains(moved.start.timeIntervalSince(morning.start) / 60))
         #expect(model.shifts[morning.id] == Int(moved.start.timeIntervalSince(morning.start) / 60))
     }
@@ -43,9 +43,9 @@ struct MoveTests {
     @Test func undoPutsTheMorningBack() async throws {
         let (model, morning) = try Self.model(startingInMinutes: 5 * 60)
         await model.applyMove(.later(minutes: 30), to: morning)
-        #expect(model.upcomingMorning?.start == morning.start.addingTimeInterval(30 * 60))
+        #expect(model.upcomingMorning()?.start == morning.start.addingTimeInterval(30 * 60))
         await model.resetMove(for: morning.id)
-        #expect(model.upcomingMorning?.start == morning.start)
+        #expect(model.upcomingMorning()?.start == morning.start)
         #expect(model.shifts.isEmpty)
     }
 

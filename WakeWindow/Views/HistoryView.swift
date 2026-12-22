@@ -70,25 +70,28 @@ private struct StreakHero: View {
 // MARK: - Last 7 days
 
 /// One column per day for the last week, today on the right: green on time, orange late,
-/// red missed, empty where no alarm rang.
+/// red missed, empty where no alarm rang. Redrawn every minute, so the week moves on at midnight.
 private struct WeekStrip: View {
     let checkIns: [CheckIn]
 
     var body: some View {
         Card {
             CardHeader("Last 7 days", systemImage: "calendar", tint: Theme.history)
-            HStack(spacing: 0) {
-                ForEach(days, id: \.self) { day in
-                    DayColumn(day: day, checkIn: checkIn(on: day))
-                        .frame(maxWidth: .infinity)
+            TimelineView(.everyMinute) { context in
+                HStack(spacing: 0) {
+                    let days = days(until: context.date)
+                    ForEach(days, id: \.self) { day in
+                        DayColumn(day: day, isToday: day == days.last, checkIn: checkIn(on: day))
+                            .frame(maxWidth: .infinity)
+                    }
                 }
             }
         }
     }
 
-    private var days: [Date] {
+    private func days(until now: Date) -> [Date] {
         let calendar = Calendar.current
-        let today = calendar.startOfDay(for: .now)
+        let today = calendar.startOfDay(for: now)
         return (0..<7).reversed().compactMap { calendar.date(byAdding: .day, value: -$0, to: today) }
     }
 
@@ -102,10 +105,10 @@ private struct WeekStrip: View {
 
 private struct DayColumn: View {
     let day: Date
+    let isToday: Bool
     let checkIn: CheckIn?
 
     var body: some View {
-        let isToday = Calendar.current.isDateInToday(day)
         VStack(spacing: 6) {
             Text(day.formatted(.dateTime.weekday(.narrow)))
                 .font(.caption.weight(isToday ? .bold : .regular))
