@@ -17,10 +17,13 @@ struct WakeWindowApp: App {
                     case .active:
                         Task { await model.appBecameActive() }
                     case .background:
-                        Task { await model.appEnteredBackground() }
+                        model.appEnteredBackground()
                     default:
                         break
                     }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
+                    Task { await model.syncAlarms() }
                 }
         }
         .backgroundTask(.appRefresh(SleepBannerIDs.refreshTask)) {

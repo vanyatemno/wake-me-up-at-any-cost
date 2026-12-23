@@ -12,8 +12,12 @@ final class WakeModel {
 
     var plan: WakePlan {
         didSet {
-            guard plan != oldValue else { return }
-            Storage.save(plan, key: Keys.plan)
+            guard isLoaded, plan != oldValue else { return }
+            storage.save(plan, key: Keys.plan)
+            // First, since `rememberValidTimes` replaces the times that rang until now.
+            let oldRingingPlan = oldValue.ringing(fallback: lastValidPlan)
+            rememberValidTimes()
+            keepShifts(shiftsKept(from: oldRingingPlan))
             scheduleSync()
         }
     }
@@ -23,8 +27,8 @@ final class WakeModel {
     /// It doesn't change any alarm, so it never triggers a resync, only a banner refresh.
     var sleepGoal: SleepGoal {
         didSet {
-            guard sleepGoal != oldValue else { return }
-            Storage.save(sleepGoal, key: Keys.sleepGoal)
+            guard isLoaded, sleepGoal != oldValue else { return }
+            storage.save(sleepGoal, key: Keys.sleepGoal)
             scheduleBannerRefresh()
         }
     }
@@ -32,8 +36,8 @@ final class WakeModel {
     /// The lock-screen sleep banner's settings. Own storage key, like the sleep goal.
     var banner: BannerSettings {
         didSet {
-            guard banner != oldValue else { return }
-            Storage.save(banner, key: Keys.banner)
+            guard isLoaded, banner != oldValue else { return }
+            storage.save(banner, key: Keys.banner)
             if banner.isEnabled, !oldValue.isEnabled {
                 Task { await sleepBanner.requestNotificationPermissionIfNeeded() }
             }
@@ -45,23 +49,39 @@ final class WakeModel {
     /// settings. It changes no alarm, so it never triggers a resync.
     var wakeCheck: WakeCheckSettings {
         didSet {
-            guard wakeCheck != oldValue else { return }
-            Storage.save(wakeCheck, key: Keys.wakeCheck)
+            guard isLoaded, wakeCheck != oldValue else { return }
+            storage.save(wakeCheck, key: Keys.wakeCheck)
         }
     }
 
+    /// The last plan whose times could be set. Its times stay in use while `plan`'s can't be.
+    private var lastValidPlan: WakePlan?
+
+    /// The plan that really rings.
+    var ringingPlan: WakePlan { plan.ringing(fallback: lastValidPlan) }
+
     /// The morning the wake-up check is shown for (full-screen). Set to nil to close it.
     var activeChallenge: Morning?
+    /// Counts the checks shown, so each one starts from its first problem. The morning alone
+    /// doesn't tell them apart: a day can have a second window.
+    private(set) var challengeSession = 0
 
     private(set) var mornings: [String: Morning]
     private(set) var scheduled: [ScheduledAlarm]
     private(set) var checkIns: [String: CheckIn]
     private(set) var authorization: AlarmManager.AuthorizationState
     private(set) var lastError: String?
+    /// The mornings with fewer alarms than they should have, as of the last sync.
+    private(set) var shortfalls: [String: AlarmSync.Shortfall] = [:]
 
     /// One-day moves: morning id → minutes later than planned (0…180). Kept on their own key,
     /// never inside `Morning` or `WakePlan`, and dropped once their morning is over.
     private(set) var shifts: [String: Int]
+    /// When each of those moves was made, by morning id.
+    @ObservationIgnored private(set) var movedAt: [String: Date] = [:]
+
+    /// The moves the last change of the wake-up time dropped, and the plan they were made for.
+    @ObservationIgnored private var droppedShifts: (plan: WakePlan, shifts: [String: Int], movedAt: [String: Date])?
 
     /// Explains a move that didn't go as asked: it hit a limit, or there was nothing to move.
     /// Nil after a move that went as asked.
@@ -73,8 +93,21 @@ final class WakeModel {
     /// How many mornings ahead to keep scheduled. They are topped up every time the app opens.
     private let morningsAhead = 3
 
+    @ObservationIgnored private let storage: Storage
+    /// False until the saved state has been read (see `loadIfNeeded`).
+    @ObservationIgnored private(set) var isLoaded = false
+    /// The morning whose check was put off with "Not now", until its next alarm rings or the app
+    /// leaves the screen.
     @ObservationIgnored private var postponedMorningID: String?
-    @ObservationIgnored private var syncTask: Task<Void, Never>?
+    /// The alarms that were ringing at the last update, to notice when another one starts.
+    @ObservationIgnored private var alertingIDs: Set<UUID> = []
+    /// An alarm's Stop button is being handled, during which iOS lets a new banner start.
+    @ObservationIgnored private var isStoppingAlarm = false
+    /// The check on screen belongs to no morning, so it stays until it's closed.
+    @ObservationIgnored private var isPreviewingChallenge = false
+    @ObservationIgnored private var syncDelay: Task<Void, Never>?
+    /// An edit is waiting for its sync (see `scheduleSync`).
+    @ObservationIgnored private(set) var isSyncWaiting = false
     @ObservationIgnored private var bannerRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var updatesTask: Task<Void, Never>?
     @ObservationIgnored private let syncJob = SerialJob()
@@ -91,19 +124,25 @@ final class WakeModel {
         static let sleepGoal = "sleepGoal"
         static let banner = "banner"
         static let shifts = "shifts"
+        static let movedAt = "movedAt"
         static let wakeCheck = "wakeCheck"
+        static let lastValidPlan = "lastValidPlan"
+        static let all = [plan, mornings, scheduled, checkIns, sleepGoal, banner, shifts, wakeCheck]
     }
 
-    init() {
-        plan = Storage.load(WakePlan.self, key: Keys.plan) ?? WakePlan()
-        sleepGoal = Storage.load(SleepGoal.self, key: Keys.sleepGoal) ?? SleepGoal()
-        banner = Storage.load(BannerSettings.self, key: Keys.banner) ?? BannerSettings()
-        wakeCheck = Storage.load(WakeCheckSettings.self, key: Keys.wakeCheck) ?? WakeCheckSettings()
-        shifts = Storage.load([String: Int].self, key: Keys.shifts) ?? [:]
-        mornings = Storage.load([String: Morning].self, key: Keys.mornings) ?? [:]
-        scheduled = Storage.load([ScheduledAlarm].self, key: Keys.scheduled) ?? []
-        checkIns = Storage.load([String: CheckIn].self, key: Keys.checkIns) ?? [:]
+    /// - Parameter storage: Where the state is saved. Tests use their own.
+    init(storage: Storage = .standard) {
+        self.storage = storage
+        plan = WakePlan()
+        sleepGoal = SleepGoal()
+        banner = BannerSettings()
+        wakeCheck = WakeCheckSettings()
+        shifts = [:]
+        mornings = [:]
+        scheduled = []
+        checkIns = [:]
         authorization = AlarmManager.shared.authorizationState
+        loadIfNeeded()
 
         updatesTask = Task { [weak self] in
             for await alarms in AlarmManager.shared.alarmUpdates {
@@ -112,18 +151,59 @@ final class WakeModel {
         }
     }
 
+    /// Reads the saved state, once it can be read. Until then the properties hold defaults that
+    /// aren't the user's, so nothing is saved, scheduled or shown on the lock screen from them.
+    private func loadIfNeeded() {
+        guard !isLoaded, storage.isReadable else { return }
+        if let saved = storage.load(WakePlan.self, key: Keys.plan) {
+            plan = saved
+        } else {
+            plan = .unsaved(hasOtherData: Keys.all.contains(where: storage.hasValue))
+            storage.save(plan, key: Keys.plan)
+        }
+        lastValidPlan = storage.load(WakePlan.self, key: Keys.lastValidPlan)
+        rememberValidTimes()
+        sleepGoal = storage.load(SleepGoal.self, key: Keys.sleepGoal) ?? SleepGoal()
+        banner = storage.load(BannerSettings.self, key: Keys.banner) ?? BannerSettings()
+        wakeCheck = storage.load(WakeCheckSettings.self, key: Keys.wakeCheck) ?? WakeCheckSettings()
+        shifts = storage.load([String: Int].self, key: Keys.shifts) ?? [:]
+        movedAt = storage.load([String: Date].self, key: Keys.movedAt) ?? [:]
+        mornings = storage.load([String: Morning].self, key: Keys.mornings) ?? [:]
+        scheduled = storage.load([ScheduledAlarm].self, key: Keys.scheduled) ?? []
+        checkIns = storage.load([String: CheckIn].self, key: Keys.checkIns) ?? [:]
+        isLoaded = true
+        mornings = AlarmSync.armedBeforeUpdate(mornings, scheduled: scheduled, now: .now)
+        followTimeZone()
+    }
+
+    /// The phone may have changed time zones since the mornings were saved. "07:00" stays 07:00.
+    private func followTimeZone() {
+        let relocated = AlarmSync.relocated(mornings: mornings, scheduled: scheduled, checkIns: checkIns,
+                                            live: (try? liveAlarms()) ?? [], to: .current, now: .now)
+        guard relocated.mornings != mornings || relocated.scheduled != scheduled else { return }
+        (mornings, scheduled) = relocated
+        save()
+    }
+
+    private func liveAlarms() throws -> [AlarmSync.LiveAlarm] {
+        try AlarmManager.shared.alarms.map { AlarmSync.LiveAlarm(id: $0.id, isAlerting: $0.state == .alerting) }
+    }
+
+    private func rememberValidTimes() {
+        guard plan.hasValidTimes, plan != lastValidPlan else { return }
+        lastValidPlan = plan
+        storage.save(plan, key: Keys.lastValidPlan)
+    }
+
     // MARK: - App lifecycle
 
     func appBecameActive() async {
+        loadIfNeeded()
+        // First, so yesterday's check isn't what the user comes back to while the alarms sync.
+        updateChallenge(replacingSolved: true)
         authorization = AlarmManager.shared.authorizationState
         if authorization == .notDetermined {
             await requestAuthorization()
-        }
-        // Did the user just tap "I'm up" on an alarm? Then show the check right away.
-        let tappedAt = UserDefaults.standard.double(forKey: SharedKeys.imUpTappedAt)
-        if tappedAt > 0, Date.now.timeIntervalSince1970 - tappedAt < 15 * 60 {
-            postponedMorningID = nil
-            UserDefaults.standard.removeObject(forKey: SharedKeys.imUpTappedAt)
         }
         if banner.isEnabled, !Self.skipsNotificationPrompt {
             // Not awaited: the prompt must not hold up the alarms while it waits for an answer.
@@ -153,10 +233,29 @@ final class WakeModel {
         #endif
     }
 
-    /// Leaving the screen: post the latest banner content and ask for the next background refresh
-    /// before iOS suspends the app.
-    func appEnteredBackground() async {
-        await refreshBanner()
+    /// Leaving the screen: finish what the last edit started, post the latest banner content and
+    /// ask for the next background refresh. iOS suspends the app within moments, so it's asked
+    /// for a little more time: changing the alarm and locking the phone must not leave the old
+    /// alarms, or only some of the new ones.
+    func appEnteredBackground() {
+        // "Not now" is for this visit. Opening the app again asks again, also after the last alarm,
+        // when no later one would bring the check back.
+        postponedMorningID = nil
+        droppedShifts = nil
+        let extraTime = ExtraTime(for: "Finish the alarms")
+        Task {
+            await finishWaitingSync()
+            await refreshBanner()
+            extraTime.end()
+        }
+    }
+
+    /// Runs a sync that's still waiting for the edits to settle, or waits for the one running.
+    func finishWaitingSync() async {
+        guard isSyncWaiting || syncJob.isRunning else { return }
+        syncDelay?.cancel()
+        isSyncWaiting = false
+        await syncAlarms()
     }
 
     /// iOS grants this at the next phase boundary, if it can (best effort). Tops up the alarms and
@@ -175,14 +274,19 @@ final class WakeModel {
 
     private func handleAlarmUpdates(_ alarms: [Alarm]) {
         let alertingIDs = Set(alarms.filter { $0.state == .alerting }.map(\.id))
-        if let ringing = scheduled.first(where: { alertingIDs.contains($0.alarmID) }) {
-            // An alarm is ringing right now: the wake-up check must not stay hidden.
-            if postponedMorningID == ringing.planned.morningID { postponedMorningID = nil }
+        for id in AlarmSync.superseded(scheduled: scheduled, alerting: alertingIDs) {
+            try? AlarmManager.shared.stop(id: id)
+        }
+        // Only alarms that just started: "Not now" holds while one that rang before it goes on.
+        let started = alertingIDs.subtracting(self.alertingIDs)
+        self.alertingIDs = alertingIDs
+        for morningID in Set(scheduled.filter { started.contains($0.alarmID) }.map(\.planned.morningID)) {
+            // The wake-up check must not stay hidden.
+            if postponedMorningID == morningID { postponedMorningID = nil }
             // The night is over once its alarm rings: the sleep banner leaves the lock screen.
-            let morningID = ringing.planned.morningID
             Task { await sleepBanner.endActivities(for: morningID) }
         }
-        updateChallenge()
+        updateChallenge(replacingSolved: !started.isEmpty)
     }
 
     // MARK: - Test run
@@ -193,7 +297,7 @@ final class WakeModel {
         discardTestRuns()
         let morning = Morning.testRun()
         mornings[morning.id] = morning
-        Storage.save(mornings, key: Keys.mornings)
+        storage.save(mornings, key: Keys.mornings)
         await syncAlarms()
     }
 
@@ -202,7 +306,7 @@ final class WakeModel {
         for morning in mornings.values where morning.isTest {
             let hasAlarms = scheduled.contains { $0.planned.morningID == morning.id }
             if let status = TestRunStatus(morning, hasAlarms: hasAlarms,
-                                          isCheckedIn: checkIns[morning.id] != nil, now: now) {
+                                          isCheckedIn: checkIns.covers(morning), now: now) {
                 return status
             }
         }
@@ -212,37 +316,85 @@ final class WakeModel {
     // MARK: - Wake-up check
 
     /// Called when the user solved the challenge: cancels the rest of that morning's alarms.
+    /// Returns the check-in for the window whose check it was.
     @discardableResult
     func completeCheckIn(for morning: Morning) -> CheckIn {
-        let checkIn = CheckIn(morningID: morning.id, at: .now, deadline: morning.deadline, isTest: morning.isTest)
-        checkIns[morning.id] = checkIn
-        for alarm in scheduled where alarm.planned.morningID == morning.id {
+        let now = Date.now
+        // With the times it has now, in case it moved while the check was open.
+        let morning = DueCheck.current(morning, in: mornings, checkIns: checkIns, now: now) ?? morning
+        let answered = DueCheck.answered(by: morning, in: mornings, checkIns: checkIns, now: now)
+        for checkIn in answered.map({ CheckIn($0, at: now) }) {
+            checkIns[checkIn.id] = checkIn
+        }
+        // By window: the same day may already have a later one set, which must still ring.
+        let solved = scheduled.filter { alarm in answered.contains { $0.owns(alarm.planned) } }
+        for alarm in solved {
             try? AlarmManager.shared.stop(id: alarm.alarmID)
             try? AlarmManager.shared.cancel(id: alarm.alarmID)
         }
-        scheduled.removeAll { $0.planned.morningID == morning.id }
+        scheduled.removeAll(where: solved.contains)
         // Passing one test ends testing: drop any other test runs so they don't ask again.
         if morning.isTest { discardTestRuns() }
-        pruneOldCheckIns()
+        checkIns = checkIns.recent(at: now)
         save()
         // Up and checked in: that night's banner and notification go, the next night's take over.
+        // Changes to the plan that waited for the check apply now.
         Task {
             await sleepBanner.removeNotifications(for: morning.id)
             await sleepBanner.endActivities(for: morning.id)
-            await refreshBanner()
+            await syncAlarms()
         }
-        return checkIn
+        return CheckIn(morning, at: now)
     }
 
-    /// "Not now": hide the check. It comes back when the next alarm rings.
+    /// "I'm up" on a ringing alarm: stop it and show the check, even after a "Not now". The
+    /// morning's other alarms stay set until the check is solved.
+    func imUpTapped() {
+        loadIfNeeded()
+        let alarms = (try? AlarmManager.shared.alarms) ?? []
+        for alarm in alarms where alarm.state == .alerting {
+            try? AlarmManager.shared.stop(id: alarm.id)
+        }
+        postponedMorningID = nil
+        updateChallenge(replacingSolved: true)
+    }
+
+    /// The Stop button of a ringing alarm. The night is over: its banner goes, the alarms are topped
+    /// up, and the next night's banner is asked for, in case the app isn't opened before then.
+    func alarmStopped() async {
+        loadIfNeeded()
+        for morning in mornings.values where !morning.isTest && morning.start <= .now {
+            await sleepBanner.endActivities(for: morning.id)
+        }
+        isStoppingAlarm = true
+        await syncAlarms()
+        isStoppingAlarm = false
+    }
+
+    /// "Not now": hide the check. It comes back when the next alarm rings, or when the app is
+    /// opened again.
     func postponeChallenge() {
         postponedMorningID = activeChallenge?.id
-        activeChallenge = nil
+        closeChallenge()
+    }
+
+    /// The morning whose alarms are ringing (or have rung) and that still waits for its check.
+    /// Changes to the plan apply once it's solved.
+    func underwayMorning(at now: Date = .now) -> Morning? {
+        DueCheck.latest(of: mornings.values.filter { AlarmSync.isUnderway($0, checkIns: checkIns, now: now) }, now: now)
+    }
+
+    /// "Solve the check": the way back after "Not now".
+    func openCheck() {
+        guard let morning = underwayMorning() else { return }
+        postponedMorningID = nil
+        showChallenge(morning)
     }
 
     /// "Start my day": just close. Another morning still waiting for a check-in comes back
     /// on the next alarm or the next time the app opens, not on top of this screen.
     func closeChallenge() {
+        isPreviewingChallenge = false
         activeChallenge = nil
     }
 
@@ -259,164 +411,169 @@ final class WakeModel {
         save()
     }
 
-    /// The morning that still needs a check-in, if we're inside its window.
-    /// Opens from 30 minutes before the first alarm (early risers can cancel the chain)
-    /// until 1 hour after the deadline.
-    private func morningNeedingCheckIn(now: Date = .now) -> Morning? {
-        mornings.values
-            .filter { morning in
-                let opensAt = morning.isTest ? morning.start : morning.start.addingTimeInterval(-30 * 60)
-                return checkIns[morning.id] == nil
-                    && now >= opensAt
-                    && now <= morning.deadline.addingTimeInterval(60 * 60)
-            }
-            .min { $0.start < $1.start }
+    /// Opens the check that's due, and closes or replaces one whose time is over.
+    private func updateChallenge(replacingSolved: Bool = false) {
+        guard !isPreviewingChallenge else { return }
+        let now = Date.now
+        let next = DueCheck.next(open: activeChallenge, postponedID: postponedMorningID,
+                                 replacingSolved: replacingSolved, in: mornings, checkIns: checkIns, now: now)
+        guard next != activeChallenge else { return }
+        if let next, let open = activeChallenge, DueCheck.continues(open, as: next, checkIns: checkIns, now: now) {
+            activeChallenge = next
+        } else {
+            showChallenge(next)
+        }
     }
 
-    private func updateChallenge() {
-        guard activeChallenge == nil,
-              let morning = morningNeedingCheckIn(),
-              morning.id != postponedMorningID
-        else { return }
+    private func showChallenge(_ morning: Morning?) {
+        if morning != nil { challengeSession += 1 }
         activeChallenge = morning
+    }
+
+    /// `-showChallenge YES`: the check for a test morning that has no alarms.
+    func previewChallenge() {
+        isPreviewingChallenge = true
+        showChallenge(Morning.testRun())
     }
 
     // MARK: - Summary for the UI
 
-    var nextMorning: Morning? {
+    /// The next real morning that isn't over, for the cards. They pass the time they're drawn for,
+    /// so a card left open for hours moves on by itself.
+    func nextMorning(at now: Date = .now) -> Morning? {
         mornings.values
-            .filter { !$0.isTest && checkIns[$0.id] == nil && $0.deadline > .now }
+            .filter { !$0.isTest && !checkIns.covers($0) && $0.deadline > now }
             .min { $0.start < $1.start }
     }
 
     /// The next real morning whose first alarm hasn't rung yet: the one the user sleeps before.
     /// Unlike `nextMorning`, a morning that is already ringing doesn't count, since that night is over.
-    var upcomingMorning: Morning? {
+    func upcomingMorning(at now: Date = .now) -> Morning? {
         mornings.values
-            .filter { !$0.isTest && checkIns[$0.id] == nil && $0.start > .now }
+            .filter { !$0.isTest && !checkIns.covers($0) && $0.start > now }
             .min { $0.start < $1.start }
     }
 
     /// Tonight's sleep, counted back from the upcoming morning's first alarm.
-    var tonight: SleepNight? {
-        upcomingMorning.map { SleepNight(morningID: $0.id, wake: $0.start, goal: sleepGoal) }
-    }
-
-    var nextAlarmDate: Date? {
-        scheduled.map(\.planned.fireDate).filter { $0 > .now }.min()
+    func tonight(at now: Date = .now) -> SleepNight? {
+        upcomingMorning(at: now).map { SleepNight(morningID: $0.id, wake: $0.start, goal: sleepGoal) }
     }
 
     var recentCheckIns: [CheckIn] {
-        Array(checkIns.values.filter { !$0.isTest }.sorted { $0.at > $1.at }.prefix(7))
+        Array(history.prefix(7))
     }
 
-    /// Consecutive most-recent check-ins that were before the deadline.
-    var onTimeStreak: Int {
-        var streak = 0
-        for checkIn in checkIns.values.filter({ !$0.isTest }).sorted(by: { $0.at > $1.at }) {
-            guard checkIn.wasOnTime else { break }
-            streak += 1
-        }
-        return streak
-    }
+    /// Every real check-in and missed morning, newest first.
+    var history: [CheckIn] { checkIns.history }
+
+    /// Consecutive most-recent mornings with a check-in before the deadline.
+    var onTimeStreak: Int { checkIns.onTimeStreak }
 
     // MARK: - Turning the plan into AlarmKit alarms
 
     /// Waits briefly so that dragging a time picker doesn't reschedule on every tick.
     func scheduleSync(after delay: Duration = .milliseconds(700)) {
-        syncTask?.cancel()
-        syncTask = Task { [weak self] in
+        syncDelay?.cancel()
+        isSyncWaiting = true
+        syncDelay = Task { [weak self] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
-            await self?.syncAlarms()
+            self?.isSyncWaiting = false
+            // In a task of its own: the next edit cancels this one, which may only stop the
+            // waiting, never a sync that's halfway through the alarms.
+            Task { await self?.syncAlarms() }
         }
     }
 
     /// A call made while a sync runs doesn't start a second one: it waits for one more pass,
     /// which sees its change. Then the banner follows the (possibly moved) alarms.
     func syncAlarms() async {
+        loadIfNeeded()
         await syncJob.run { await self.performSync() }
         updateChallenge()
         await refreshBanner()
     }
 
     private func performSync() async {
+        guard isLoaded else { return }
         authorization = AlarmManager.shared.authorizationState
         if authorization == .notDetermined {
             await requestAuthorization()
         }
-        guard authorization == .authorized else { return }
+        guard authorization == .authorized else {
+            if authorization == .denied {
+                let left = AlarmSync.withoutPermission(mornings: mornings, scheduled: scheduled, checkIns: checkIns, now: .now)
+                mornings = left.mornings
+                scheduled = []
+                for checkIn in left.missed { checkIns[checkIn.id] = checkIn }
+                save()
+            }
+            return
+        }
         let now = Date.now
         lastError = nil
-
-        // 1. Which mornings matter: the next few from the plan (plus one that ended
-        //    less than an hour ago, so a late check-in still counts) and any test run.
-        //    One-day moves are applied here, so a moved morning's alarms differ and get rescheduled.
-        var relevant: [String: Morning] = [:]
-        for morning in plan.mornings(endingAfter: now.addingTimeInterval(-60 * 60), limit: morningsAhead + 1,
-                                     shifts: shifts) {
-            relevant[morning.id] = morning
+        followTimeZone()
+        for checkIn in AlarmSync.missed(stored: mornings, checkIns: checkIns, now: now) {
+            checkIns[checkIn.id] = checkIn
         }
-        pruneShifts(relevantIDs: Set(relevant.keys), now: now)
-        for morning in mornings.values where morning.isTest && morning.deadline.addingTimeInterval(60 * 60) > now {
-            relevant[morning.id] = morning
-        }
-        mornings = relevant
+        checkIns = checkIns.recent(at: now)
 
-        // 2. Every alarm that should ring in the future.
-        var desired: [String: PlannedAlarm] = [:]
-        for morning in mornings.values where checkIns[morning.id] == nil {
-            for (index, date) in morning.fireDates.enumerated() where date > now.addingTimeInterval(5) {
-                let planned = PlannedAlarm(morningID: morning.id, fireDate: date, deadline: morning.deadline,
-                                           index: index, total: morning.fireDates.count)
-                desired[planned.key] = planned
-            }
-        }
+        // 1. Which mornings matter now, and what AlarmKit should ring for them.
+        mornings = AlarmSync.mornings(plan: ringingPlan, shifts: shifts, stored: mornings, checkIns: checkIns,
+                                      limit: morningsAhead + 1, now: now)
+        pruneShifts(relevantIDs: Set(mornings.values.filter { !$0.isTest }.map(\.id)), now: now)
 
-        // 3. Compare with what AlarmKit actually has.
-        guard let live = try? AlarmManager.shared.alarms else {
+        // 2. Compare with what it actually has.
+        guard let live = try? liveAlarms() else {
             lastError = "Couldn't read the scheduled alarms. Try reopening the app."
             return
         }
-        let liveIDs = Set(live.map(\.id))
-        let alertingIDs = Set(live.filter { $0.state == .alerting }.map(\.id))
-        scheduled.removeAll { !liveIDs.contains($0.alarmID) }   // already rang or was stopped
+        let changes = AlarmSync.changes(mornings: mornings, checkIns: checkIns, scheduled: scheduled,
+                                        live: live, now: now)
 
-        // Cancel alarms that no longer match the plan (but never the one ringing right now).
-        for alarm in scheduled where desired[alarm.planned.key] == nil && !alertingIDs.contains(alarm.alarmID) {
-            try? AlarmManager.shared.cancel(id: alarm.alarmID)
+        // 3. Schedule whatever is missing and cancel what no longer matches the plan.
+        scheduled = changes.kept
+        mornings = AlarmSync.armed(mornings, scheduled: scheduled, now: now)
+        save()
+        let failed = await AlarmSync.carryOut(changes) { planned in
+            try await self.schedule(planned)
+        } cancel: { id in
+            try? AlarmManager.shared.cancel(id: id)
+        } isFull: { error in
+            if case AlarmManager.AlarmError.maximumLimitReached = error { true } else { false }
         }
-        scheduled.removeAll { desired[$0.planned.key] == nil && !alertingIDs.contains($0.alarmID) }
-
-        // Cancel leftovers this app doesn't know about (for example after reinstalling).
-        let known = Set(scheduled.map(\.alarmID))
-        for alarm in live where !known.contains(alarm.id) && alarm.state != .alerting {
-            try? AlarmManager.shared.cancel(id: alarm.id)
+        // One that's still set for a fixed moment isn't missing.
+        let set = Set(scheduled.map(\.planned.key))
+        if let (planned, error) = failed.last(where: { !set.contains($0.alarm.key) }) {
+            lastError = "Couldn't schedule the \(timeText(planned.fireDate)) alarm: \(error.localizedDescription)"
         }
+        shortfalls = AlarmSync.shortfalls(mornings: mornings, checkIns: checkIns, scheduled: scheduled, now: .now)
+    }
 
-        // 4. Schedule whatever is missing, soonest first.
-        let existingKeys = Set(scheduled.map(\.planned.key))
-        for planned in desired.values.sorted(by: { $0.fireDate < $1.fireDate }) where !existingKeys.contains(planned.key) {
-            let id = UUID()
-            do {
-                _ = try await AlarmManager.shared.schedule(id: id, configuration: configuration(for: planned))
-                if checkIns[planned.morningID] != nil {
-                    // The user checked in while we were scheduling: undo.
-                    try? AlarmManager.shared.cancel(id: id)
-                } else {
-                    scheduled.append(ScheduledAlarm(alarmID: id, planned: planned))
-                }
-            } catch {
-                let time = planned.fireDate.formatted(date: .omitted, time: .shortened)
-                lastError = "Couldn't schedule the \(time) alarm: \(error.localizedDescription)"
-            }
+    /// Sets one alarm and saves it right away, in case iOS stops the app during the sync. It
+    /// replaces the same alarm set for a fixed moment, if there is one.
+    private func schedule(_ planned: PlannedAlarm) async throws {
+        let id = UUID()
+        let followsClock = AlarmSync.canFollowClock(planned.fireDate, now: .now)
+        _ = try await AlarmManager.shared.schedule(id: id, configuration: configuration(for: planned, followsClock: followsClock))
+        guard let morning = mornings.values.first(where: { $0.owns(planned) }), !checkIns.covers(morning) else {
+            // The user checked in (or restarted the test) while we were scheduling: undo.
+            try? AlarmManager.shared.cancel(id: id)
+            return
         }
-
+        for replaced in scheduled where replaced.planned.key == planned.key {
+            try? AlarmManager.shared.cancel(id: replaced.alarmID)
+        }
+        scheduled.removeAll { $0.planned.key == planned.key }
+        scheduled.append(ScheduledAlarm(alarmID: id, planned: planned,
+                                        utcOffset: followsClock ? TimeZone.current.secondsFromGMT(for: planned.fireDate) : nil))
+        mornings = AlarmSync.armed(mornings, scheduled: scheduled, now: .now)
         save()
     }
 
     /// What the alarm looks like when it rings. It gets more urgent as the deadline gets closer.
-    private func configuration(for planned: PlannedAlarm) -> AlarmManager.AlarmConfiguration<WakeMetadata> {
+    private func configuration(for planned: PlannedAlarm,
+                               followsClock: Bool) -> AlarmManager.AlarmConfiguration<WakeMetadata> {
         let title: String
         let tint: Color
         if planned.isDeadline {
@@ -443,8 +600,14 @@ final class WakeModel {
             metadata: WakeMetadata(morningID: planned.morningID),
             tintColor: tint)
 
-        return .alarm(schedule: .fixed(planned.fireDate),
+        let time = Calendar.current.dateComponents([.hour, .minute], from: planned.fireDate)
+        let schedule: Alarm.Schedule = followsClock
+            ? .relative(.init(time: .init(hour: time.hour ?? 0, minute: time.minute ?? 0), repeats: .never))
+            : .fixed(planned.fireDate)
+
+        return .alarm(schedule: schedule,
                       attributes: attributes,
+                      stopIntent: AlarmStoppedIntent(),
                       secondaryIntent: ImUpIntent())
     }
 
@@ -453,7 +616,7 @@ final class WakeModel {
     /// Moves the upcoming morning's whole window (first alarm, deadline and every alarm between),
     /// just for that morning. Clamped to 3 hours and to before the next morning.
     func moveUpcomingMorning(_ move: MorningMove) async {
-        guard authorization == .authorized, let morning = upcomingMorning else {
+        guard authorization == .authorized, let morning = upcomingMorning() else {
             lastMoveMessage = "There's no upcoming alarm to move."
             return
         }
@@ -469,13 +632,14 @@ final class WakeModel {
     /// A button on the lock-screen banner or the below-minimum notification. Runs even when iOS
     /// launched the app in the background just for this.
     func handleBannerMove(_ move: BannerMove, morningID: String) async {
+        loadIfNeeded()
         if morningID == SleepBannerIDs.previewMorning {
             await sleepBanner.movePreview(move)
             return
         }
         // A button from an older banner or notification (that morning already rang, was checked
         // in, or is no longer planned) changes nothing. Neither does one while alarms aren't allowed.
-        guard authorization == .authorized, let morning = upcomingMorning, morning.id == morningID else { return }
+        guard authorization == .authorized, let morning = upcomingMorning(), morning.id == morningID else { return }
         switch move {
         case .minimumSleep: await applyMove(.minimumSleep, to: morning)
         case .plus30: await applyMove(.later(minutes: 30), to: morning)
@@ -489,7 +653,7 @@ final class WakeModel {
     /// The upcoming morning as the move sheet shows it, or nil when there's none. Without alarm
     /// permission there are no alarms to move, whatever mornings are still stored.
     var upcomingMove: UpcomingMove? {
-        guard authorization == .authorized, let morning = upcomingMorning else { return nil }
+        guard authorization == .authorized, let morning = upcomingMorning() else { return nil }
         let planned = plannedStart(of: morning)
         let range = MorningShift.allowedRange(plannedStart: planned,
                                               nextPlannedStart: nextPlannedStart(after: morning), now: .now)
@@ -498,19 +662,18 @@ final class WakeModel {
                             latestStart: planned.addingTimeInterval(Double(range.upperBound) * 60))
     }
 
-    /// The first alarm a move would give, worked out exactly as the move itself would.
-    /// Nil when it wouldn't change anything.
-    func firstAlarm(after move: MorningMove, now: Date = .now) -> Date? {
-        guard let morning = upcomingMorning else { return nil }
-        let current = shifts[morning.id] ?? 0
-        let outcome = MorningShift.resolve(move, currentShift: current, plannedStart: plannedStart(of: morning),
-                                           nextPlannedStart: nextPlannedStart(after: morning),
-                                           minimumSleepMinutes: sleepGoal.minimumMinutes, now: now)
-        guard case .shift(let minutes, _) = outcome, minutes != current else { return nil }
-        return plannedStart(of: morning).addingTimeInterval(Double(minutes) * 60)
+    /// What a move would do, worked out exactly as the move itself would.
+    func preview(of move: MorningMove, now: Date = .now) -> MorningShift.Preview? {
+        guard let morning = upcomingMorning(at: now) else { return nil }
+        return MorningShift.preview(move, currentShift: shifts[morning.id] ?? 0, plannedStart: plannedStart(of: morning),
+                                    nextPlannedStart: nextPlannedStart(after: morning),
+                                    minimumSleepMinutes: sleepGoal.minimumMinutes, now: now)
     }
 
-    private func applyMove(_ move: MorningMove, to morning: Morning) async {
+    /// The move and the morning's times change together, before anything is awaited: a second tap
+    /// on the button must find the morning already moved. Internal for the tests, where alarms
+    /// aren't allowed and the public ways in do nothing.
+    func applyMove(_ move: MorningMove, to morning: Morning) async {
         let now = Date.now
         let current = shifts[morning.id] ?? 0
         let planned = plannedStart(of: morning)
@@ -534,11 +697,17 @@ final class WakeModel {
                 lastMoveMessage = nil
             }
             guard minutes != current else { return }
+            droppedShifts = nil   // this move, or undoing one, is what counts now
             shifts[morning.id] = minutes == 0 ? nil : minutes
-            Storage.save(shifts, key: Keys.shifts)
-            // The notification still names the old alarm time.
-            await sleepBanner.removeNotifications(for: morning.id)
+            storage.save(shifts, key: Keys.shifts)
+            movedAt[morning.id] = minutes == 0 ? nil : now
+            storage.save(movedAt, key: Keys.movedAt)
+            mornings[morning.id] = morning.moved(byMinutes: minutes - current)
+            save()
+            // The alarms first: removing a notification can take seconds, and the phone may be
+            // locked by then. The sync also replaces the night's notification if it's still waiting.
             await syncAlarms()
+            await sleepBanner.removeShownNotification(for: morning.id)
         }
     }
 
@@ -560,15 +729,38 @@ final class WakeModel {
     /// they're switched back on.
     private func pruneShifts(relevantIDs: Set<String>, now: Date) {
         let kept: [String: Int]
-        if plan.isEnabled, plan.problem == nil {
+        if ringingPlan.isEnabled, ringingPlan.problem == nil {
             kept = shifts.filter { relevantIDs.contains($0.key) }
         } else {
             let today = Morning.key(for: now)
             kept = shifts.filter { $0.key >= today }
         }
+        keepShifts(kept)
+    }
+
+    /// The moves that are left after a change of plan. Another wake-up time drops them, but turning
+    /// the wheel away and back again, before leaving the app, changes nothing. What counts is the
+    /// time that rings, which moves are counted from: it differs from the one picked while the
+    /// plan's times can't be set.
+    private func shiftsKept(from old: WakePlan) -> [String: Int] {
+        let kept = MorningShift.kept(shifts, from: old, to: ringingPlan)
+        if kept != shifts { droppedShifts = (old, shifts, movedAt) }
+        guard kept.isEmpty, let droppedShifts else { return kept }
+        let restored = MorningShift.kept(droppedShifts.shifts, from: droppedShifts.plan, to: ringingPlan)
+        if !restored.isEmpty {
+            movedAt = droppedShifts.movedAt
+            self.droppedShifts = nil   // only once: undoing the move now is final
+        }
+        return restored
+    }
+
+    private func keepShifts(_ kept: [String: Int]) {
         guard kept != shifts else { return }
         shifts = kept
-        Storage.save(shifts, key: Keys.shifts)
+        lastMoveMessage = nil   // it may be about a move that's gone
+        storage.save(shifts, key: Keys.shifts)
+        movedAt = movedAt.filter { shifts[$0.key] != nil }
+        storage.save(movedAt, key: Keys.movedAt)
     }
 
     private func timeText(_ date: Date) -> String {
@@ -577,16 +769,12 @@ final class WakeModel {
 
     // MARK: - Lock-screen banner
 
-    /// What the banner shows for the upcoming night, or nil when there's no alarm to sleep towards
-    /// (none planned, or alarms not allowed, whatever mornings are still stored).
-    var bannerState: SleepActivityAttributes.ContentState? {
-        guard authorization == .authorized, let morning = upcomingMorning else { return nil }
-        return SleepActivityAttributes.ContentState(
-            night: SleepNight(morningID: morning.id, wake: morning.start, goal: sleepGoal),
-            desiredMinutes: sleepGoal.desiredMinutes,
-            minimumMinutes: sleepGoal.minimumMinutes,
-            deadline: morning.deadline,
-            movedMinutes: shifts[morning.id] ?? 0)
+    /// The nights the banner and its notifications are for. None while alarms aren't allowed,
+    /// whatever mornings are still stored.
+    private var bannerNights: [BannerNight] {
+        guard authorization == .authorized else { return [] }
+        return BannerNight.upcoming(mornings, checkIns: checkIns, shifts: shifts, movedAt: movedAt,
+                                    goal: sleepGoal, now: .now)
     }
 
     /// Plain-language reasons the banner can't fully work, for the Sleep screen.
@@ -610,7 +798,7 @@ final class WakeModel {
 
     /// Shows a demo banner that runs through every phase in 3 minutes. Real alarms aren't touched.
     func startBannerPreview() async {
-        await sleepBanner.startPreview(goal: sleepGoal, windowMinutes: plan.windowMinutes)
+        await sleepBanner.startPreview(goal: sleepGoal, windowMinutes: ringingPlan.windowMinutes)
     }
 
     func endBannerPreview() async {
@@ -620,9 +808,11 @@ final class WakeModel {
     /// Brings the banner, its notification and the background refresh up to date, then sets an
     /// in-app timer for the next phase change.
     func refreshBanner() async {
+        guard isLoaded else { return }
         await bannerJob.run {
-            let next = await self.sleepBanner.apply(self.bannerState, settings: self.banner,
-                                                    canStart: UIApplication.shared.applicationState == .active)
+            let isOnScreen = UIApplication.shared.applicationState == .active
+            let next = await self.sleepBanner.apply(self.bannerNights, settings: self.banner,
+                                                    canStart: isOnScreen || self.isStoppingAlarm, isOnScreen: isOnScreen)
             self.sleepBanner.refresh(at: next) { [weak self] in await self?.refreshBanner() }
         }
     }
@@ -639,14 +829,10 @@ final class WakeModel {
 
     // MARK: - Saving
 
-    private func pruneOldCheckIns() {
-        let cutoff = Date.now.addingTimeInterval(-60 * 24 * 60 * 60)
-        checkIns = checkIns.filter { $0.value.at > cutoff }
-    }
-
     private func save() {
-        Storage.save(mornings, key: Keys.mornings)
-        Storage.save(scheduled, key: Keys.scheduled)
-        Storage.save(checkIns, key: Keys.checkIns)
+        guard isLoaded else { return }
+        storage.save(mornings, key: Keys.mornings)
+        storage.save(scheduled, key: Keys.scheduled)
+        storage.save(checkIns, key: Keys.checkIns)
     }
 }

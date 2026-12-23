@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 
 // Small text helpers the screens share, so every screen writes times and days the same way.
 
@@ -25,6 +25,30 @@ nonisolated extension Date {
     }
 }
 
+extension CheckIn {
+    /// Green on time, orange late, red missed.
+    var tint: Color {
+        wasMissed ? Theme.warning : (wasOnTime ? Theme.history : Theme.alarm)
+    }
+
+    /// Drawn on a circle in `tint`.
+    var symbol: String {
+        wasMissed ? "xmark" : (wasOnTime ? "checkmark" : "exclamationmark")
+    }
+
+    var resultText: String {
+        wasMissed ? "Missed" : (wasOnTime ? "On time" : "Late")
+    }
+}
+
+nonisolated extension AlarmSync.Shortfall {
+    /// "Only 5 of 7 alarms could be set"
+    var text: String {
+        if set == 0 { return expected == 1 ? "The alarm couldn't be set" : "None of the \(expected) alarms could be set" }
+        return "Only \(set) of \(expected) alarms could be set"
+    }
+}
+
 nonisolated extension WakePlan {
     /// The plan's first alarm, as a time on today's date. For showing and editing the plan's
     /// times; the real mornings come from `mornings(endingAfter:…)`.
@@ -35,6 +59,15 @@ nonisolated extension WakePlan {
     /// The plan's "must be up by", the window's length after `startToday`.
     var deadlineToday: Date {
         startToday.addingTimeInterval(Double(windowMinutes) * 60)
+    }
+
+    /// What's wrong with the plan and what that means for the alarms, or nil when it's fine.
+    /// `ringing` is the plan that rings meanwhile.
+    func notice(ringing: WakePlan) -> String? {
+        guard let problem else { return nil }
+        guard isEnabled else { return problem }
+        if ringing.problem != nil { return "\(problem) Nothing will ring until then." }
+        return "\(problem) Until then, your last alarms stay set: \(ringing.startToday.timeText) to \(ringing.deadlineToday.timeText), every \(ringing.intervalMinutes) min."
     }
 
     /// "Weekdays", "Every day", "Weekends", or how many days.

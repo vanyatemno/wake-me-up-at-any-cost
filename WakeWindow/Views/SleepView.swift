@@ -68,15 +68,21 @@ private struct GoalRow: View {
 // MARK: - Bedtimes
 
 /// When to go to bed for the ideal and for the minimum, counted back from the next first alarm
-/// (after any one-day move), or from the plan's start time when no alarm is coming up.
+/// (after any one-day move), or from the plan's start time when no alarm is coming up. Redrawn
+/// every minute, so the next night takes over once the alarm rings.
 private struct BedtimesCard: View {
     @Environment(WakeModel.self) private var model
 
     var body: some View {
-        let night = model.authorization == .authorized ? model.tonight : nil
+        TimelineView(.everyMinute) { context in
+            card(night: model.authorization == .authorized ? model.tonight(at: context.date) : nil)
+        }
+    }
+
+    private func card(night: SleepNight?) -> some View {
         let wake = night?.wake ?? model.plan.startToday
 
-        Card {
+        return Card {
             CardHeader("Bedtimes", systemImage: "moon.stars.fill", tint: Theme.sleep) {
                 Text("Alarm \(wake.timeText)")
             }

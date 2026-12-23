@@ -19,6 +19,8 @@ struct WakeChallengeView: View {
     @State private var step = 0
     @State private var answer = ""
     @State private var mistakes = 0
+    /// The last answer was wrong. Cleared by the next right one.
+    @State private var showsMistake = false
     @State private var cooldownUntil: Date?
     @State private var result: CheckIn?
     @FocusState private var fieldFocused: Bool
@@ -58,20 +60,30 @@ struct WakeChallengeView: View {
     // MARK: - Challenge
 
     private var challengeView: some View {
-        VStack(spacing: 20) {
-            VStack(spacing: 6) {
+        CheckPage(spacing: isCramped ? 8 : 20) {
+            headerLayout {
                 Text(morning.isTest ? "Test run" : "Good morning")
                     .font(.headline)
                     .opacity(0.85)
-                if morning.deadline > .now {
-                    Text("Deadline in \(Text(morning.deadline, style: .relative))")
+                // Every second: the text must change when the deadline passes. The countdown alone
+                // would go on counting up from it.
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    if morning.deadline > context.date {
+                        Text("Deadline in \(Text(morning.deadline, style: .relative))")
+                            .font(.subheadline)
+                    } else {
+                        Text("Your deadline has passed. Get up now")
+                            .font(.subheadline.bold())
+                    }
+                }
+                if isCramped {
+                    Text("Problem \(step + 1) of \(problems.count)")
                         .font(.subheadline)
-                } else {
-                    Text("Your deadline has passed. Get up now")
-                        .font(.subheadline.bold())
                 }
             }
-            .padding(.top, 24)
+            // The problem is big already. Larger lines around it would only push it, and the
+            // camera, off the screen.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
 
             Spacer(minLength: 0)
 
@@ -89,7 +101,7 @@ struct WakeChallengeView: View {
             }
 
             Spacer(minLength: 0)
-
+        } footer: {
             Button("Not now") { model.postponeChallenge() }
                 .font(.footnote.weight(.semibold))
                 .frame(minWidth: Theme.minTapSize, minHeight: Theme.minTapSize)
@@ -97,12 +109,20 @@ struct WakeChallengeView: View {
                 .buttonStyle(PressableButtonStyle())
                 .opacity(0.85)
         }
-        .padding(24)
     }
 
-    /// Landscape with the camera: the problem beside the camera, so both fit.
+    /// Landscape: the problem beside the camera or the answer field, so both fit.
     private var isSideBySide: Bool {
-        input == .fingers && verticalSizeClass == .compact
+        verticalSizeClass == .compact
+    }
+
+    /// Landscape with the keyboard leaves room for the problem and little else.
+    private var isCramped: Bool {
+        isSideBySide && input == .keypad
+    }
+
+    private var headerLayout: AnyLayout {
+        isCramped ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 6))
     }
 
     private var contentLayout: AnyLayout {
@@ -111,14 +131,19 @@ struct WakeChallengeView: View {
 
     private var problemView: some View {
         VStack(spacing: input == .fingers ? 12 : 20) {
-            Text("Prove you're awake")
-                .font(.title2.bold())
-            Text(input == .fingers
-                 ? "Problem \(step + 1) of \(problems.count) · Show the answer with your fingers"
-                 : "Problem \(step + 1) of \(problems.count)")
-                .font(.subheadline)
+            if !isCramped {
+                Group {
+                    Text("Prove you're awake")
+                        .font(.title2.bold())
+                    Text(input == .fingers
+                         ? "Problem \(step + 1) of \(problems.count) · Show the answer with your fingers"
+                         : "Problem \(step + 1) of \(problems.count)")
+                        .font(.subheadline)
+                        .opacity(0.85)
+                }
                 .multilineTextAlignment(.center)
-                .opacity(0.85)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            }
 
             Text("\(problems[step].text) = ?")
                 .font(.system(size: 56, weight: .bold, design: .rounded))
@@ -130,7 +155,7 @@ struct WakeChallengeView: View {
 
     @ViewBuilder
     private var mistakeText: some View {
-        if mistakes > 0 {
+        if showsMistake {
             Text("Not quite. Try again")
                 .font(.footnote.bold())
         }
@@ -151,7 +176,7 @@ struct WakeChallengeView: View {
                 // Also when the fingers method falls back to the keypad.
                 .onAppear { fieldFocused = true }
         case .fingers:
-            HandAnswerView(cooldownUntil: cooldownUntil,
+            HandAnswerView(cooldownUntil: cooldownUntil, mistakes: mistakes,
                            allowsFallback: settings.allowsKeypadFallback,
                            onAnswer: answerWithFingers,
                            onUseKeypad: switchToKeypad)
@@ -165,12 +190,13 @@ struct WakeChallengeView: View {
         problems = MathProblem.replacingUnsolved(problems, from: step)
         answer = ""
         cooldownUntil = nil
+        showsMistake = false
     }
 
     /// The keypad: a wrong answer counts only once it has as many digits as the right one.
     private func check(_ text: String) {
         let expected = problems[step].answer
-        guard let value = Int(text) else { return }
+        guard let value = MathProblem.number(from: text) else { return }
         if value == expected {
             advance()
         } else if text.count >= String(expected).count {
@@ -191,6 +217,7 @@ struct WakeChallengeView: View {
 
     private func advance() {
         answer = ""
+        showsMistake = false
         if step + 1 < problems.count {
             step += 1
         } else {
@@ -202,6 +229,7 @@ struct WakeChallengeView: View {
     /// A wrong answer: the problem is replaced, so guessing through answers doesn't work.
     private func registerMistake() {
         mistakes += 1
+        showsMistake = true
         answer = ""
         problems[step] = Self.newProblem(for: input)
     }
@@ -209,8 +237,8 @@ struct WakeChallengeView: View {
     // MARK: - Done
 
     private func doneView(_ checkIn: CheckIn) -> some View {
-        VStack(spacing: 16) {
-            Spacer()
+        CheckPage(spacing: 16) {
+            Spacer(minLength: 0)
             Image(systemName: checkIn.wasOnTime ? "sun.max.fill" : "exclamationmark.circle.fill")
                 .font(.system(size: 72))
             Text(checkIn.wasOnTime ? "You're up!" : "You're up, a bit late")
@@ -227,14 +255,40 @@ struct WakeChallengeView: View {
                     .font(.headline)
                     .padding(.top, 8)
             }
-            Spacer()
+            Spacer(minLength: 0)
+        } footer: {
             Button("Start my day") {
                 model.closeChallenge()
             }
             .buttonStyle(FilledButtonStyle(fill: .white, foreground: Theme.alarm))
         }
         .multilineTextAlignment(.center)
-        .padding(24)
+    }
+}
+
+/// Fills the space above `footer`, and scrolls when it isn't enough: with large text, a small
+/// phone, landscape or the keyboard. The footer stays in view, above the keyboard.
+private struct CheckPage<Content: View, Footer: View>: View {
+    var spacing: CGFloat = 20
+    @ViewBuilder let content: Content
+    @ViewBuilder let footer: Footer
+
+    var body: some View {
+        VStack(spacing: 0) {
+            GeometryReader { geometry in
+                ScrollView {
+                    VStack(spacing: spacing) { content }
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicators(.hidden)
+            }
+            footer
+                .padding(.horizontal, 24)
+                .padding(.vertical, 8)
+        }
     }
 }
 
@@ -243,6 +297,14 @@ struct WakeChallengeView: View {
 nonisolated struct MathProblem {
     let text: String
     let answer: Int
+
+    /// The number in a typed answer. The number pad types the digits of the phone's language
+    /// ("٩٦" is 96), which `Int` doesn't read. Nil when it's not all digits.
+    static func number(from text: String) -> Int? {
+        let digits = text.map(\.wholeNumberValue)
+        guard !digits.isEmpty, digits.count <= 9, digits.allSatisfy({ (0...9).contains($0 ?? -1) }) else { return nil }
+        return digits.reduce(0) { $0 * 10 + ($1 ?? 0) }
+    }
 
     /// The keypad's problems: answers up to 118.
     static func random() -> MathProblem {

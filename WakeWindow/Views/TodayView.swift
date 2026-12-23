@@ -14,6 +14,7 @@ struct TodayView: View {
             if model.authorization == .denied {
                 PermissionCard()
             }
+            UnderwayCard()
             NextAlarmCard()
             TonightCard(showsMoveSheet: $showsMoveSheet)
             StreakCard(open: showHistory)
@@ -21,6 +22,10 @@ struct TodayView: View {
         .sheet(isPresented: $showsMoveSheet) {
             MoveMorningSheet()
                 .environment(model)
+        }
+        .onChange(of: model.activeChallenge?.id) { _, due in
+            // The check can't cover the screen while a sheet is up.
+            if due != nil { showsMoveSheet = false }
         }
         .task {
             if DebugLaunch.opensMoveSheet { showsMoveSheet = true }
@@ -48,20 +53,58 @@ private struct PermissionCard: View {
     }
 }
 
+// MARK: - Morning underway
+
+/// While this morning's alarms wait for the check: why changing the alarms doesn't stop them,
+/// and the way to the check. On the Today and Alarm tabs.
+struct UnderwayCard: View {
+    @Environment(WakeModel.self) private var model
+
+    var body: some View {
+        // Redrawn every minute: alarms ring on the minute.
+        TimelineView(.everyMinute) { context in
+            if let morning = model.underwayMorning(at: context.date) {
+                Card {
+                    CardHeader("Wake-up check", systemImage: "alarm.waves.left.and.right.fill", tint: Theme.warning)
+                    Text(text(for: morning, at: context.date))
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Solve the check") { model.openCheck() }
+                        .buttonStyle(FilledButtonStyle(fill: Theme.alarm))
+                }
+            }
+        }
+    }
+
+    private func text(for morning: Morning, at now: Date) -> String {
+        (now < morning.deadline
+            ? "This morning's alarms keep ringing until \(morning.deadline.timeText). Only solving the check stops them."
+            : "This morning's check is still open.")
+            + " Changes to your alarms apply after that."
+    }
+}
+
 // MARK: - Next alarm
 
 /// The hero: the next morning's real times (after any one-day move), the on/off switch, and
-/// what the plan will do.
+/// what the plan will do. Redrawn every minute, so it moves on to the next morning by itself, and
+/// "Tomorrow" becomes "Today" at midnight.
 private struct NextAlarmCard: View {
     @Environment(WakeModel.self) private var model
 
     var body: some View {
+        TimelineView(.everyMinute) { context in
+            card(morning: nextMorning(at: context.date))
+        }
+    }
+
+    private func card(morning: Morning?) -> some View {
         @Bindable var model = model
-        let morning = nextMorning
+        let status = status(next: morning)
         let start = morning?.start ?? model.plan.startToday
         let deadline = morning?.deadline ?? model.plan.deadlineToday
 
-        Card {
+        return Card {
             CardHeader("Next alarm", systemImage: "alarm.fill", tint: Theme.alarm) {
                 Toggle("Alarms", isOn: $model.plan.isEnabled)
                     .toggleStyle(ClassicToggleStyle())
@@ -88,7 +131,8 @@ private struct NextAlarmCard: View {
             }
 
             if isActive {
-                WindowTimeline(offsets: model.plan.alarmOffsets, windowMinutes: model.plan.windowMinutes,
+                WindowTimeline(offsets: morning?.alarmOffsets ?? model.ringingPlan.alarmOffsets,
+                               windowMinutes: morning?.windowMinutes ?? model.ringingPlan.windowMinutes,
                                start: start)
                     .padding(.top, 4)
             }
@@ -100,23 +144,28 @@ private struct NextAlarmCard: View {
     }
 
     /// The next real morning, once alarms are on and allowed. Its times include a one-day move.
-    private var nextMorning: Morning? {
+    private func nextMorning(at now: Date) -> Morning? {
         guard model.plan.isEnabled, model.authorization == .authorized else { return nil }
-        return model.nextMorning
+        return model.nextMorning(at: now)
     }
 
     private var isActive: Bool {
-        model.plan.isEnabled && model.plan.problem == nil
+        model.plan.isEnabled && model.ringingPlan.problem == nil
     }
 
     /// "Tomorrow · 7 alarms", or why nothing will ring.
-    private var status: (text: String, isProblem: Bool) {
+    private func status(next: Morning?) -> (text: String, isProblem: Bool) {
         if !model.plan.isEnabled { return ("Alarms are off", false) }
-        if let problem = model.plan.problem { return (problem, true) }
+        if let notice = model.plan.notice(ringing: model.ringingPlan) { return (notice, true) }
         let count = model.plan.alarmOffsets.count
         let alarms = count == 1 ? "1 alarm" : "\(count) alarms"
         if model.authorization == .denied { return ("Nothing will ring until alarms are allowed", true) }
-        if let next = nextMorning { return ("\(next.start.relativeDayText) · \(alarms)", false) }
+        if let next {
+            if let shortfall = model.shortfalls[next.id] {
+                return ("\(next.start.relativeDayText) · \(shortfall.text)", true)
+            }
+            return ("\(next.start.relativeDayText) · \(alarms)", false)
+        }
         return ("\(alarms) each morning · \(model.plan.daysText)", false)
     }
 }
@@ -135,24 +184,25 @@ private struct TonightCard: View {
                 Text("Goal \(SleepGoal.text(minutes: model.sleepGoal.desiredMinutes))")
             }
 
-            if let night {
-                // Redrawn every minute: the phase changes on the minute. The countdown ticks by itself.
-                TimelineView(.everyMinute) { context in
-                    let phase = night.phase(at: context.date)
-                    VStack(alignment: .leading, spacing: 12) {
+            // Redrawn every minute: the phase changes on the minute, and the next night takes over
+            // once the alarm rings. The countdown ticks by itself.
+            TimelineView(.everyMinute) { context in
+                VStack(alignment: .leading, spacing: 12) {
+                    if let night = night(at: context.date) {
+                        let phase = night.phase(at: context.date)
                         NightStatus(night: night, phase: phase, now: context.date, goal: model.sleepGoal)
                         bedtimes(desired: night.desiredBedtime, latest: night.latestBedtime)
                         moveButton(isUrgent: phase == .belowMinimum, wake: night.wake)
+                    } else {
+                        Text(emptyMessage)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        let wake = model.plan.startToday
+                        bedtimes(desired: model.sleepGoal.desiredBedtime(wakingAt: wake),
+                                 latest: model.sleepGoal.latestBedtime(wakingAt: wake))
                     }
                 }
-            } else {
-                Text(emptyMessage)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                let wake = model.plan.startToday
-                bedtimes(desired: model.sleepGoal.desiredBedtime(wakingAt: wake),
-                         latest: model.sleepGoal.latestBedtime(wakingAt: wake))
             }
 
             if let message = model.lastMoveMessage {
@@ -164,8 +214,8 @@ private struct TonightCard: View {
     }
 
     /// The night before the next alarm. Without alarm permission there's nothing to count down to.
-    private var night: SleepNight? {
-        model.authorization == .authorized ? model.tonight : nil
+    private func night(at now: Date) -> SleepNight? {
+        model.authorization == .authorized ? model.tonight(at: now) : nil
     }
 
     private var emptyMessage: String {
@@ -226,7 +276,13 @@ private struct NightStatus: View {
                 Text(title)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(tint)
-                if let target {
+                if isDaysAway {
+                    Text("\(night.desiredBedtime.relativeDayText) \(night.desiredBedtime.timeText)")
+                        .font(Theme.number(size: 28))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                } else if let target {
                     Text(timerInterval: now...max(target, now), countsDown: true)
                         .font(Theme.number(size: 34))
                         .monospacedDigit()
@@ -244,6 +300,8 @@ private struct NightStatus: View {
         .accessibilityElement(children: .combine)
     }
 
+    private var isDaysAway: Bool { night.isDaysAway(at: now) }
+
     private var symbol: String {
         switch phase {
         case .windDown: "moon.stars.fill"
@@ -258,7 +316,8 @@ private struct NightStatus: View {
     }
 
     private var title: String {
-        switch phase {
+        if isDaysAway { return "Next bedtime" }
+        return switch phase {
         case .windDown: "Bedtime in"
         case .sleepNow, .belowMinimum: "Wake-up in"
         case .over: "Good morning"
@@ -276,6 +335,9 @@ private struct NightStatus: View {
 
     private var caption: String {
         let minimum = SleepGoal.text(minutes: goal.minimumMinutes)
+        if isDaysAway {
+            return "For \(SleepGoal.text(minutes: goal.desiredMinutes)) of sleep before \(night.wake.possessiveDayText) alarm"
+        }
         switch phase {
         case .windDown: return "Asleep by \(night.desiredBedtime.timeText) for your \(SleepGoal.text(minutes: goal.desiredMinutes))"
         case .sleepNow: return "Asleep by \(night.latestBedtime.timeText) still gives you \(minimum)"
@@ -323,7 +385,7 @@ private struct StreakCard: View {
     }
 }
 
-/// Seven dots for the last seven check-ins, oldest first: green on time, orange late,
+/// Seven dots for the last seven mornings, oldest first: green on time, orange late, red missed,
 /// gray where there's none yet.
 struct CheckInDots: View {
     let checkIns: [CheckIn]
@@ -334,7 +396,7 @@ struct CheckInDots: View {
             ForEach(0..<7, id: \.self) { index in
                 if index < slots.count {
                     Circle()
-                        .fill(slots[index].wasOnTime ? Theme.history : Theme.alarm)
+                        .fill(slots[index].tint)
                         .frame(width: 10, height: 10)
                 } else {
                     Circle()

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The fourth tab: the on-time streak, the last seven days, and recent check-ins. Test runs
+/// The fourth tab: the on-time streak, the last seven days, and recent mornings. Test runs
 /// never show here.
 struct HistoryView: View {
     @Environment(WakeModel.self) private var model
@@ -16,7 +16,7 @@ struct HistoryView: View {
                 WeekStrip(checkIns: [])
             } else {
                 StreakHero(checkIns: model.recentCheckIns, streak: model.onTimeStreak)
-                WeekStrip(checkIns: model.recentCheckIns)
+                WeekStrip(checkIns: model.history)
                 SectionHeader("Recent mornings")
                 RecentList(checkIns: model.recentCheckIns)
             }
@@ -56,10 +56,11 @@ private struct StreakHero: View {
         checkIns.filter(\.wasOnTime).count
     }
 
-    /// The average margin before the deadline: "12 min early" or "4 min late".
+    /// The average margin before the deadline: "12 min early" or "4 min late". A missed morning has none.
     private var averageText: String {
-        guard !checkIns.isEmpty else { return "—" }
-        let average = Int((Double(checkIns.map(\.minutesBeforeDeadline).reduce(0, +)) / Double(checkIns.count)).rounded())
+        let margins = checkIns.filter { !$0.wasMissed }.map(\.minutesBeforeDeadline)
+        guard !margins.isEmpty else { return "—" }
+        let average = Int((Double(margins.reduce(0, +)) / Double(margins.count)).rounded())
         if average > 0 { return "\(average) min early" }
         if average < 0 { return "\(-average) min late" }
         return "On the dot"
@@ -69,29 +70,33 @@ private struct StreakHero: View {
 // MARK: - Last 7 days
 
 /// One column per day for the last week, today on the right: green on time, orange late,
-/// empty where there was no check-in.
+/// red missed, empty where no alarm rang. Redrawn every minute, so the week moves on at midnight.
 private struct WeekStrip: View {
     let checkIns: [CheckIn]
 
     var body: some View {
         Card {
             CardHeader("Last 7 days", systemImage: "calendar", tint: Theme.history)
-            HStack(spacing: 0) {
-                ForEach(days, id: \.self) { day in
-                    DayColumn(day: day, checkIn: checkIn(on: day))
-                        .frame(maxWidth: .infinity)
+            TimelineView(.everyMinute) { context in
+                HStack(spacing: 0) {
+                    let days = days(until: context.date)
+                    ForEach(days, id: \.self) { day in
+                        DayColumn(day: day, isToday: day == days.last, checkIn: checkIn(on: day))
+                            .frame(maxWidth: .infinity)
+                    }
                 }
             }
         }
     }
 
-    private var days: [Date] {
+    private func days(until now: Date) -> [Date] {
         let calendar = Calendar.current
-        let today = calendar.startOfDay(for: .now)
+        let today = calendar.startOfDay(for: now)
         return (0..<7).reversed().compactMap { calendar.date(byAdding: .day, value: -$0, to: today) }
     }
 
-    /// Check-ins are keyed by their morning's day, so a late one still lands on its own day.
+    /// Check-ins carry their morning's day, so a late one still lands on its own day. The day's
+    /// last one counts.
     private func checkIn(on day: Date) -> CheckIn? {
         let key = Morning.key(for: day)
         return checkIns.first { $0.morningID == key }
@@ -100,10 +105,10 @@ private struct WeekStrip: View {
 
 private struct DayColumn: View {
     let day: Date
+    let isToday: Bool
     let checkIn: CheckIn?
 
     var body: some View {
-        let isToday = Calendar.current.isDateInToday(day)
         VStack(spacing: 6) {
             Text(day.formatted(.dateTime.weekday(.narrow)))
                 .font(.caption.weight(isToday ? .bold : .regular))
@@ -112,7 +117,7 @@ private struct DayColumn: View {
                 Circle()
                     .fill(fill)
                 if let checkIn {
-                    Image(systemName: checkIn.wasOnTime ? "checkmark" : "exclamationmark")
+                    Image(systemName: checkIn.symbol)
                         .font(.footnote.weight(.bold))
                         .foregroundStyle(.white)
                 }
@@ -125,12 +130,11 @@ private struct DayColumn: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).day().month(.wide)))
-        .accessibilityValue(checkIn.map { $0.wasOnTime ? "On time" : "Late" } ?? "No check-in")
+        .accessibilityValue(checkIn?.resultText ?? "No check-in")
     }
 
     private var fill: Color {
-        guard let checkIn else { return Color(.tertiarySystemFill) }
-        return checkIn.wasOnTime ? Theme.history : Theme.alarm
+        checkIn?.tint ?? Color(.tertiarySystemFill)
     }
 }
 
@@ -159,15 +163,16 @@ private struct CheckInRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: checkIn.wasOnTime ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+            Image(systemName: "\(checkIn.symbol).circle.fill")
                 .font(.title2)
-                .foregroundStyle(checkIn.wasOnTime ? Theme.history : Theme.alarm)
+                .foregroundStyle(checkIn.tint)
                 .frame(width: 28)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(checkIn.at.formatted(.dateTime.weekday(.wide).day().month()))
                     .font(.body)
-                Text("Up at \(checkIn.at.timeText) · deadline \(checkIn.deadline.timeText)")
+                Text(checkIn.wasMissed ? "No check-in · deadline \(checkIn.deadline.timeText)"
+                     : "Up at \(checkIn.at.timeText) · deadline \(checkIn.deadline.timeText)")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
@@ -175,7 +180,7 @@ private struct CheckInRow: View {
             Spacer(minLength: 8)
             Text(marginText)
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(checkIn.wasOnTime ? Theme.history : Theme.alarm)
+                .foregroundStyle(checkIn.tint)
                 .monospacedDigit()
         }
         .padding(.horizontal, Theme.cardPadding)
@@ -185,6 +190,7 @@ private struct CheckInRow: View {
 
     /// "12 min early", "5 min late". Late by under a minute is still late.
     private var marginText: String {
+        if checkIn.wasMissed { return "Missed" }
         let minutes = checkIn.minutesBeforeDeadline
         if checkIn.wasOnTime { return minutes == 0 ? "Just in time" : "\(minutes) min early" }
         return minutes == 0 ? "Just late" : "\(-minutes) min late"

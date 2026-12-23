@@ -12,6 +12,7 @@ struct AlarmView: View {
         @Bindable var model = model
 
         TabPage(title: "Alarm") {
+            UnderwayCard()
             Card {
                 Toggle(isOn: $model.plan.isEnabled) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -25,7 +26,10 @@ struct AlarmView: View {
                 .toggleStyle(ClassicToggleStyle())
             }
 
-            if let problem = model.plan.problem {
+            if let notice = model.plan.notice(ringing: model.ringingPlan) {
+                NoticeRow(text: notice, tint: Theme.warning)
+            }
+            if let problem = missingAlarms {
                 NoticeRow(text: problem, tint: Theme.warning)
             }
 
@@ -66,11 +70,24 @@ struct AlarmView: View {
                     .environment(model)
             }
         }
+        .onChange(of: model.activeChallenge?.id) { _, due in
+            // The check can't cover the screen while a sheet is up.
+            if due != nil { editing = nil }
+        }
     }
 
     private var alarmCountText: String {
-        let count = model.plan.alarmOffsets.count
+        guard model.ringingPlan.problem == nil else { return "Nothing will ring" }
+        let count = model.ringingPlan.alarmOffsets.count
         return count == 1 ? "1 alarm" : "\(count) alarms"
+    }
+
+    /// "Only 5 of 7 alarms could be set for tomorrow", and why.
+    private var missingAlarms: String? {
+        guard model.plan.isEnabled, model.authorization == .authorized,
+              let next = model.nextMorning(), let shortfall = model.shortfalls[next.id]
+        else { return nil }
+        return ["\(shortfall.text) (\(next.start.relativeDayText)).", model.lastError].compactMap(\.self).joined(separator: " ")
     }
 
     /// Moving the start time moves the whole window; the deadline keeps its distance.
@@ -188,8 +205,8 @@ private struct TimePickerSheet: View {
                     if model.plan.problem == nil {
                         WindowTimeline(offsets: model.plan.alarmOffsets, windowMinutes: model.plan.windowMinutes,
                                        start: model.plan.startToday)
-                    } else if let problem = model.plan.problem {
-                        Text(problem)
+                    } else if let notice = model.plan.notice(ringing: model.ringingPlan) {
+                        Text(notice)
                             .font(.footnote)
                             .foregroundStyle(Theme.warning)
                             .fixedSize(horizontal: false, vertical: true)

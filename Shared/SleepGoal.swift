@@ -117,6 +117,12 @@ nonisolated struct SleepNight: Codable, Hashable {
         return .over
     }
 
+    /// Whether bedtime is more than a day off (Friday evening, with the next alarm on Monday). A
+    /// countdown of 50 hours says nothing: the day does.
+    func isDaysAway(at date: Date) -> Bool {
+        desiredBedtime.timeIntervalSince(date) > 24 * 60 * 60
+    }
+
     /// How long the user would sleep if they fell asleep at `date`.
     func sleepIfAsleep(at date: Date) -> TimeInterval {
         max(0, wake.timeIntervalSince(date))
